@@ -154,6 +154,9 @@ w_comdlg32:
         /* L"png" */
 w_png:
         .short 0x0070, 0x006E, 0x0067, 0x0000
+        /* L"PNG" (registered clipboard format) */
+w_clip_png:
+        .short 0x0050, 0x004E, 0x0047, 0x0000
 
         .bss
         .balign 8
@@ -906,7 +909,12 @@ SFUNC clip_open
         ENDF
 
 /* bool clip_put_image(HWND owner, const uint32_t *px, int stride, int w, int h):
- * 24bpp bottom-up CF_DIB is understood by every application. */
+ * Publish PNG first for image readers, with 24bpp bottom-up CF_DIB for older apps.
+ * All encoding happens before opening the clipboard. */
+#define PI_PNG 40
+#define PI_FORMAT 48
+#define PI_OK 52
+#define PI_H 160
 FUNC clip_put_image
         PUSHREG rbx
         PUSHREG rbp
@@ -916,13 +924,16 @@ FUNC clip_put_image
         PUSHREG r13
         PUSHREG r14
         PUSHREG r15
-        ALLOC 40
+        ALLOC 56
         ENDPROLOG
+        mov qword ptr [rsp + PI_PNG], 0
+        mov dword ptr [rsp + PI_FORMAT], 0
+        mov byte ptr [rsp + PI_OK], 0
         mov rbx, rcx                    /* owner */
         mov r12, rdx                    /* source row */
         movsxd r13, r8d                 /* stride */
         mov r14d, r9d                   /* w */
-        mov r15d, dword ptr [rsp + 144] /* h */
+        mov r15d, dword ptr [rsp + PI_H] /* h */
         movsxd rax, r9d
         lea rbp, [rax + rax * 2 + 3]
         and rbp, -4                     /* rb */
@@ -937,6 +948,8 @@ FUNC clip_put_image
         mov rsi, rax                    /* g */
         mov rcx, rax
         API GlobalLock
+        test rax, rax
+        jz .Lpi_free
         xorps xmm0, xmm0
         movups xmmword ptr [rax], xmm0
         movups xmmword ptr [rax + 16], xmm0
@@ -972,26 +985,53 @@ FUNC clip_put_image
 .Lpi_unlock:
         mov rcx, rsi
         API GlobalUnlock
+        mov rcx, rsi
+        call image_clip_png
+        mov qword ptr [rsp + PI_PNG], rax
+        test rax, rax
+        jz .Lpi_open
+        lea rcx, [rip + w_clip_png]
+        API RegisterClipboardFormatW
+        mov dword ptr [rsp + PI_FORMAT], eax
+.Lpi_open:
         mov rcx, rbx
         call clip_open
         test eax, eax
         jz .Lpi_free
         API EmptyClipboard
+        test eax, eax
+        jz .Lpi_close
+        mov ecx, dword ptr [rsp + PI_FORMAT]
+        test ecx, ecx
+        jz .Lpi_dib
+        mov rdx, qword ptr [rsp + PI_PNG]
+        API SetClipboardData
+        test rax, rax
+        jz .Lpi_dib
+        mov qword ptr [rsp + PI_PNG], 0 /* clipboard owns the PNG now */
+        mov byte ptr [rsp + PI_OK], 1
+.Lpi_dib:
         mov ecx, K_CF_DIB
         mov rdx, rsi
         API SetClipboardData
-        mov rbx, rax
+        test rax, rax
+        jz .Lpi_close
+        xor esi, esi                    /* clipboard owns the DIB now */
+        mov byte ptr [rsp + PI_OK], 1
+.Lpi_close:
         API CloseClipboard
-        test rbx, rbx
-        jz .Lpi_free
-        mov eax, 1
-        jmp .Lpi_ret
 .Lpi_free:
         mov rcx, rsi
+        test rcx, rcx
+        jz 1f
         API GlobalFree
-        xor eax, eax
+1:      mov rcx, qword ptr [rsp + PI_PNG]
+        test rcx, rcx
+        jz 1f
+        API GlobalFree
+1:      movzx eax, byte ptr [rsp + PI_OK]
 .Lpi_ret:
-        add rsp, 40
+        add rsp, 56
         pop r15
         pop r14
         pop r13

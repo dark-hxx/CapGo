@@ -3,6 +3,8 @@
 #include "common.h"
 
 bool clip_put_image(HWND owner, const uint32_t *px, int stride, int w, int h);
+/* image.S: PNG companion for its 24bpp DIB; caller owns the returned HGLOBAL. */
+HGLOBAL image_clip_png(HGLOBAL dib);
 bool clip_put_text(HWND owner, const WCHAR *text);
 /* Image, copied image file or (if text is set) text from the clipboard. Returns EXIT_OK,
  * EXIT_NOTHING (nothing usable) or EXIT_FAIL. */
