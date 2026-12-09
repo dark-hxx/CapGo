@@ -1,0 +1,9 @@
+build/
+*.ini
+# local tests against earlier versions of the code, not part of the repository
+tests/
+# Local editor settings and development caches
+.idea/
+.vscode/
+.serena/
+__pycache__/

@@ -1,0 +1,15 @@
+Optional offline translation components (not included in the application installer)
+
+BergamotTranslatorSharp 0.5.1 native win-x64 bergamot.dll
+Copyright Freeesia and contributors. Mozilla Public License 2.0.
+Source: https://github.com/Freeesia/BergamotTranslatorSharp/tree/da44aeb6c9a8b110c06aea572e7dd1432cdf7f53
+Package: https://www.nuget.org/packages/BergamotTranslatorSharp/0.5.1
+Includes Bergamot/Marian and their dependencies, distributed unchanged. See the source repository and its submodules for individual notices and licenses.
+
+Firefox Translations models, Mozilla and contributors, MPL-2.0.
+Source and model training information: https://github.com/mozilla/firefox-translations-models
+Pinned model metadata: Mozilla Remote Settings translations-models, snapshot 2026-12-08.
+Model assets are downloaded unmodified directly from Mozilla. Exact attachment URLs, sizes and SHA-256 digests are in src/translate_models.inc in CapGo's source.
+
+The complete MPL-2.0 license is in LICENSE-MPL-2.0.txt next to this notice.
+No CLR, Python, Qt or browser runtime is used by CapGo's offline integration.

@@ -1,0 +1,168 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "resource.h"
+
+#ifdef CAPGO_CLI
+1 RT_MANIFEST "cli.manifest"
+#define FILE_DESC "CapGo command line"
+#define FILE_NAME "CapGo.com"
+#else
+1 RT_MANIFEST "CapGo.manifest"
+#define FILE_DESC "CapGo screenshot tool"
+#define FILE_NAME "CapGo.exe"
+
+IDI_APP ICON "CapGo.ico"
+IDR_LINE2PARA_LICENSE RCDATA "line2para-license.txt"
+
+/* The dialogs give the places and sizes only. Every text is set when a dialog opens,
+ * from src/lang_text.h, and the font named here is replaced by the font of the
+ * language in use (src/lang.c). Controls are wide and tall enough for the longest
+ * language. */
+
+/* Preferences uses a flow layout shared by all languages and DPI settings. */
+IDD_SETTINGS DIALOGEX 0, 0, 408, 300
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "CapGo"
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+END
+
+IDD_PAGE_GENERAL DIALOGEX 0, 0, 40, 40
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+END
+
+/* Asked before a capture with a selection is left: where the mouse is. */
+IDD_LEAVE DIALOGEX 0, 0, 176, 64
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTERMOUSE | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "CapGo"
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    LTEXT           "", IDC_L_TEXT, 10, 10, 156, 10
+    AUTOCHECKBOX    "", IDC_L_ASK, 10, 26, 156, 12, WS_TABSTOP
+    DEFPUSHBUTTON   "", IDOK, 58, 43, 52, 15
+    PUSHBUTTON      "", IDCANCEL, 114, 43, 52, 15
+END
+
+/* The selection's position and size, typed in or picked from the presets: where the mouse is. */
+IDD_SIZE DIALOGEX 0, 0, 176, 88
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTERMOUSE | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "CapGo"
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    LTEXT           "", IDC_SZ_POS, 10, 12, 54, 10
+    EDITTEXT        IDC_SZ_X, 66, 10, 44, 13, ES_AUTOHSCROLL
+    CTEXT           ",", -1, 110, 12, 12, 10
+    EDITTEXT        IDC_SZ_Y, 122, 10, 44, 13, ES_AUTOHSCROLL
+    LTEXT           "", IDC_SZ_SIZE, 10, 30, 54, 10
+    EDITTEXT        IDC_SZ_W, 66, 28, 44, 13, ES_AUTOHSCROLL | ES_NUMBER
+    CTEXT           "x", IDC_SZ_BY, 110, 30, 12, 10
+    EDITTEXT        IDC_SZ_H, 122, 28, 44, 13, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "", IDC_SZ_PRESET_LABEL, 10, 48, 54, 10
+    COMBOBOX        IDC_SZ_PRESET, 66, 46, 100, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "", IDOK, 58, 67, 52, 15
+    PUSHBUTTON      "", IDCANCEL, 114, 67, 52, 15
+END
+
+IDD_SHORTCUTS DIALOGEX 0, 0, 252, 250
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "CapGo"
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP, 7, 7, 238, 216
+    DEFPUSHBUTTON   "", IDOK, 188, 229, 57, 15
+END
+
+IDD_APPS DIALOGEX 0, 0, 256, 170
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "CapGo"
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER |
+                    LVS_EDITLABELS | WS_BORDER | WS_TABSTOP, 7, 7, 170, 134
+    PUSHBUTTON      "", IDC_APPS_NEW, 184, 7, 65, 15
+    PUSHBUTTON      "", IDC_APPS_EDIT, 184, 26, 65, 15
+    PUSHBUTTON      "", IDC_APPS_BROWSE, 184, 45, 65, 15
+    PUSHBUTTON      "", IDC_APPS_DELETE, 184, 64, 65, 15
+    PUSHBUTTON      "", IDC_APPS_TEXT, 184, 126, 65, 15
+    DEFPUSHBUTTON   "", IDOK, 115, 148, 65, 15
+    PUSHBUTTON      "", IDCANCEL, 184, 148, 65, 15
+END
+
+IDD_APPS_TEXT DIALOGEX 0, 0, 256, 62
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "CapGo"
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    LTEXT           "", IDC_APPS_TEXT_LABEL, 7, 8, 242, 10
+    EDITTEXT        IDC_APPS_TEXT_EDIT, 7, 20, 242, 13, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "", IDOK, 115, 40, 65, 15
+    PUSHBUTTON      "", IDCANCEL, 184, 40, 65, 15
+END
+
+IDD_PAGE_UPDATE DIALOGEX 0, 0, 220, 194
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    LTEXT           "", IDC_U_VERSION, 8, 10, 204, 10
+    PUSHBUTTON      "", IDC_U_CHECK, 8, 26, 60, 15
+    LTEXT           "", IDC_U_STATUS, 74, 29, 138, 10
+    PUSHBUTTON      "", IDC_U_INSTALL, 8, 46, 60, 15
+    AUTOCHECKBOX    "", IDC_U_AUTO, 8, 70, 204, 12, WS_TABSTOP
+    LTEXT           "", IDC_HINT, 8, 86, 204, 20
+    PUSHBUTTON      "", IDC_DEFAULTS, 152, 179, 60, 15
+END
+
+IDD_PAGE_OCR DIALOGEX 0, 0, 220, 194
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    LTEXT           "", IDC_O_STATE, 8, 10, 204, 10
+    PUSHBUTTON      "", IDC_O_INSTALL, 8, 26, 110, 15
+    PUSHBUTTON      "", IDC_O_REMOVE, 124, 26, 60, 15
+    CONTROL         "", IDC_O_BAR, "msctls_progress32", 0, 8, 47, 204, 7
+    LTEXT           "", IDC_O_STATUS, 8, 58, 204, 10
+    LTEXT           "", IDC_HINT, 8, 74, 204, 62
+END
+
+IDD_PAGE_ABOUT DIALOGEX 0, 0, 220, 194
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
+BEGIN
+    ICON            IDI_APP, -1, 8, 10, 20, 20
+    LTEXT           "", IDC_VERSION, 38, 10, 174, 12
+    LTEXT           "", IDC_TAGLINE, 38, 25, 174, 10
+    LTEXT           "", IDC_LICENSE, 38, 39, 174, 10
+    PUSHBUTTON      "", IDC_PROJECT, 8, 179, 140, 15
+END
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 2,0,0,0
+PRODUCTVERSION 2,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", FILE_DESC
+      VALUE "FileVersion", "2.0.0"
+      VALUE "ProductName", "CapGo"
+      VALUE "ProductVersion", "2.0.0"
+      VALUE "OriginalFilename", FILE_NAME
+      VALUE "LegalCopyright", "MIT License"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+
+IDR_TRANSLATE_LICENSE RCDATA "translate-license.txt"
+IDR_TRANSLATE_NOTICE RCDATA "translate-notice.txt"
