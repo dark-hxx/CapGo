@@ -31,15 +31,7 @@ static bool digest(const void *data, DWORD size, const uint8_t *expected)
 static bool installed(const OfflineFile *part)
 {
     WCHAR path[MAX_PATH * 2]; if (!file_path(part, path)) return false;
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER size; bool ok = GetFileSizeEx(file, &size) && size.QuadPart == part->size;
-    HANDLE map = ok ? CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
-    void *data = map ? MapViewOfFile(map, FILE_MAP_READ, 0, 0, part->size) : NULL;
-    ok = data && digest(data, part->size, part->sha);
-    if (data) UnmapViewOfFile(data);
-    if (map) CloseHandle(map);
-    CloseHandle(file); return ok;
+    return module_verify_file(path, part->size, part->sha);
 }
 static bool write_file(const WCHAR *path, const void *data, DWORD size)
 {
@@ -124,9 +116,19 @@ void tr_offline_remove(void)
     wsprintfW(path, L"%s\\NOTICE.txt", root); DeleteFileW(path);
     RemoveDirectoryW(root); /* Preserve any files the user added. */
 }
+static DWORD script_conversion(const WCHAR *source, const WCHAR *target)
+{
+    if (arg_eq(source, L"zh-CN") && arg_eq(target, L"zh-TW")) return LCMAP_TRADITIONAL_CHINESE;
+    if (arg_eq(source, L"zh-TW") && arg_eq(target, L"zh-CN")) return LCMAP_SIMPLIFIED_CHINESE;
+    return 0;
+}
 void tr_offline_install(const WCHAR *source, const WCHAR *target, HANDLE cancel, TrResult *result)
 {
     memset(result, 0, sizeof *result); result->code = TR_OFFLINE_LANGUAGE;
+    if (script_conversion(source, target)) {
+        result->code = WaitForSingleObject(cancel, 0) == WAIT_OBJECT_0 ? TR_CANCEL : TR_OK;
+        return;
+    }
     const OfflinePair *pairs[2]; int count = directions(source, target, pairs); if (!count) return;
     WCHAR root[MAX_PATH]; if (!root_path(root)) { result->code = TR_CONFIG; return; }
     uint32_t hash = 2166136261u; for (const WCHAR *p = root; *p; p++) hash = (hash ^ *p) * 16777619u;
@@ -183,13 +185,27 @@ static void offline_batch(const WCHAR **texts, int count, const WCHAR *source, c
 {
     TrResult *result = results;
     const OfflinePair *pairs[2];
-    int pair_count = directions(source, target, pairs);
-    if (!pair_count) { result->code = TR_OFFLINE_LANGUAGE; return; }
+    DWORD conversion = script_conversion(source, target);
     if (WaitForSingleObject(cancel, 0) == WAIT_OBJECT_0) { result->code = TR_CANCEL; return; }
     int total = 0;
     if (count < 1 || count > 256) { result->code = TR_LIMIT; return; }
     for (int i = 0; i < count; i++) total += lstrlenW(texts[i]);
     if (total > TR_TEXT_LIMIT) { result->code = TR_LIMIT; return; }
+    if (conversion) {
+        for (int i = 0; i < count; i++) {
+            if (WaitForSingleObject(cancel, 0) == WAIT_OBJECT_0) { result->code = TR_CANCEL; return; }
+            int need = LCMapStringEx(L"zh-CN", conversion, texts[i], -1, NULL, 0, NULL, NULL, 0);
+            WCHAR *dst = need ? mem_alloc((size_t)need * sizeof(WCHAR)) : NULL;
+            if (!dst || !LCMapStringEx(L"zh-CN", conversion, texts[i], -1, dst, need, NULL, NULL, 0)) {
+                mem_free(dst); result->code = TR_OFFLINE_FAILED; return;
+            }
+            results[i].text = (Str){.p = dst, .cap = need, .n = need - 1};
+        }
+        result->code = TR_OK;
+        return;
+    }
+    int pair_count = directions(source, target, pairs);
+    if (!pair_count) { result->code = TR_OFFLINE_LANGUAGE; return; }
     WCHAR exe[MAX_PATH]; DWORD n = GetModuleFileNameW(NULL, exe, COUNTOF(exe));
     WCHAR *dot = n && n < COUNTOF(exe) ? wcsrchr(exe, '.') : NULL;
     if (!dot || dot - exe + 4 >= COUNTOF(exe)) { result->code = TR_CONFIG; return; }

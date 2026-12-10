@@ -157,17 +157,17 @@ int translate_cli(int argc, WCHAR **argv, bool json, Str *out)
         id = 0;
         if (!*service) goto usage;
         for (const WCHAR *p = service; *p; p++) {
-            if (*p < '0' || *p > '9' || id > TR_OFFLINE_ID) goto usage;
+            if (*p < '0' || *p > '9' || id > TR_LAST_ID) goto usage;
             id = id * 10 + *p - '0';
         }
-        if (id > TR_OFFLINE_ID) goto usage;
+        if (id > TR_LAST_ID) goto usage;
     }
     TrService *s = mem_alloc(sizeof *s);
     if (!s) return failure(out, json, EXIT_FAIL, L"memory", T(TR_NETWORK));
     if (list) {
         bool first = true;
         if (json) str_add(out, L"{\"ok\":true,\"services\":[");
-        for (int k = 0; k <= TR_OFFLINE_ID; k++) if (tr_load(k, s)) {
+        for (int k = 0; k <= TR_LAST_ID; k++) if (tr_load(k, s)) {
             if (json) {
                 str_addf(out, L"%s{\"id\":%d,\"name\":", first ? L"" : L",", k);
                 str_add_json(out, s->name);

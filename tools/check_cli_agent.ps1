@@ -77,9 +77,9 @@ try {
         'src/ov_input.S', 'src/present.S', 'src/shot.S', 'src/draw.S', 'src/blur.c', 'src/pin.c',
         'src/image.S', 'src/image_clip.c', 'src/config.c', 'src/ripple.c', 'src/ruler.c', 'src/ruler_win.c',
         'src/settings.c', 'src/update.c', 'src/http.c', 'src/uninstall.c', 'src/util.c', 'src/ipc.c',
-        'src/lang.c', 'src/crt.c', 'src/translate.c', 'src/translate_config.c', 'src/translate_ui.c',
-        'src/translate_picture.c', 'src/line2para.c', 'src/translate_offline.c', 'src/module_archive.c',
-        'src/json.c', 'src/ocr.c', 'src/ocr_ui.c', 'src/privacy.c', 'src/annotate.c', 'src/ocr_table.c', 'src/ocr_get.c',
+        'src/lang.c', 'src/crt.c', 'src/translate.c', 'src/translate_providers.c', 'src/translate_config.c', 'src/translate_ui.c',
+        'src/translate_picture.c', 'src/translate_layout.c', 'src/line2para.c', 'src/translate_offline.c', 'src/module_archive.c',
+        'src/json.c', 'src/ocr.c', 'src/ocr_system.c', 'src/ocr_ui.c', 'src/privacy.c', 'src/annotate.c', 'src/ocr_table.c', 'src/ocr_get.c',
         'src/scroll.c', 'src/scroll_edit.c', 'src/snap.c', 'src/rec.c', 'src/rec_av.c', 'src/ov_style.c',
         'src/ov_arrow.c', 'src/ov_more.c', 'src/icons.c', "$isoDir/CapGo.res"
     )
@@ -88,7 +88,7 @@ try {
 
     $comSrc = @(
         'src/start.S', 'src/cli.c', 'src/update.c', 'src/http.c', 'src/util.c', 'src/ipc.c', 'src/lang.c',
-        'src/crt.c', 'src/translate_cli.c', 'src/translate.c', 'src/translate_config.c',
+        'src/crt.c', 'src/translate_cli.c', 'src/translate.c', 'src/translate_providers.c', 'src/translate_config.c',
         'src/translate_offline.c', 'src/module_archive.c', 'src/json.c', "$isoDir/cli.res"
     )
     & gcc @cf -DCONSOLE '-Wl,--subsystem,console' -o "$isoDir/CapGo.com" @comSrc @ld -lkernel32 -luser32 -lgdi32 -lgcc
@@ -258,7 +258,12 @@ try {
     # 8. OCR & Privacy missing checks (then live OCR / privacy / capture --privacy if OCR files are present)
     $rOcrMiss = Invoke-Cli $isoCom @('ocr', '--image', $samplePng, '--json')
     $jOcrMiss = $rOcrMiss.Out | ConvertFrom-Json
-    Check ($rOcrMiss.Code -eq 1 -and $jOcrMiss.ok -eq $false -and $jOcrMiss.error -eq 'ocr_missing') 'ocr --image without OCR module returns clean ocr_missing JSON error'
+    $probe = Invoke-Cli "$isoDir/CapGo.exe" @('--ocr-probe')
+    if ($probe.Code -eq 0) {
+        Check ($rOcrMiss.Code -eq 0 -and $jOcrMiss.ok -and $jOcrMiss.text -match 'CapGo') 'ocr --image uses Windows OCR without a local module'
+    } else {
+        Check ($rOcrMiss.Code -eq 1 -and $jOcrMiss.ok -eq $false -and $jOcrMiss.error -eq 'ocr_missing') 'ocr --image without OCR module returns clean ocr_missing JSON error'
+    }
     $rPrivMiss = Invoke-Cli $isoCom @('privacy', '--image', $samplePng, '--json')
     $jPrivMiss = $rPrivMiss.Out | ConvertFrom-Json
     Check ($rPrivMiss.Code -eq 1 -and $jPrivMiss.error -eq 'ocr_missing') 'privacy --image without OCR module returns ocr_missing JSON error'

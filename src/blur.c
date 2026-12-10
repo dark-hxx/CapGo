@@ -3,6 +3,64 @@
 #include "draw.h"
 #include <emmintrin.h>
 
+/* Draw the capsule around each pair of input points. Its horizontal slices
+ * meet the two round caps and the parallel sides of the segment. */
+void d_mosaic_brush(const Surf *dst, const Surf *src, const POINT *points, int count, int width)
+{
+    RECT clip = rect_isect(dst->clip, src->clip);
+    if (!count || rect_empty(&clip)) return;
+    float radius = width * .5f;
+    int block = MAXI(2, (width + 1) / 3);
+    for (int i = count > 1 ? 1 : 0; i < count; ++i) {
+        POINT a = points[i ? i - 1 : 0], b = points[i];
+        RECT bounds = rect_isect(clip, rect_inflate(rect_corners(a, b), (width + 1) / 2));
+        if (rect_empty(&bounds)) continue;
+        float dx = b.x - a.x, dy = b.y - a.y;
+        float length = __builtin_sqrtf(dx * dx + dy * dy);
+        float nx = length ? -radius * dy / length : 0.f;
+        float ny = length ? radius * dx / length : 0.f;
+        for (int y = bounds.top; y < bounds.bottom; ++y) {
+            float left = (float)bounds.right, right = (float)bounds.left - 1.f;
+            POINT ends[] = {a, b};
+            for (int k = 0; k < 2; ++k) {
+                float h = y - ends[k].y;
+                if (h * h <= radius * radius) {
+                    float w = __builtin_sqrtf(radius * radius - h * h);
+                    left = MINI(left, ends[k].x - w);
+                    right = MAXI(right, ends[k].x + w);
+                }
+                if (dy) {
+                    float sign = k ? 1.f : -1.f;
+                    float t = (y - a.y - sign * ny) / dy;
+                    if (t >= 0.f && t <= 1.f) {
+                        float x = a.x + sign * nx + t * dx;
+                        left = MINI(left, x);
+                        right = MAXI(right, x);
+                    }
+                }
+            }
+            int lo = (int)left, hi = (int)right;
+            int x = MAXI(bounds.left, lo + (lo < left));
+            int end = MINI(bounds.right, hi - (hi > right) + 1);
+            /* One stable sample per grid cell, including when src aliases dst.
+             * The grid is anchored in image coordinates across dirty bands. */
+            int sy = y - ((y % block + block) % block) + block / 2;
+            sy = CLAMPI(sy, src->clip.top, src->clip.bottom - 1);
+            while (x < end) {
+                int cell = x - ((x % block + block) % block);
+                int sx = CLAMPI(cell + block / 2, src->clip.left, src->clip.right - 1);
+                uint32_t color = *surf_at(src, sx, sy);
+                int next = MINI(end, cell + block);
+                uint32_t *out = surf_at(dst, x, y);
+                while (x < next) {
+                    *out++ = color;
+                    ++x;
+                }
+            }
+        }
+    }
+}
+
 static inline __m128i channels(uint32_t pixel)
 {
     __m128i bytes = _mm_cvtsi32_si128((int)pixel);

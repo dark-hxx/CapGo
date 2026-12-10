@@ -88,6 +88,8 @@
 #define IDC_O_REMOVE 189
 #define IDC_O_BAR 190
 #define IDC_O_STATUS 191
+#define IDC_O_MODEL 370
+#define IDC_O_SMALL_REMOVE 371
 
 /* preferences, more: ids that are free between the pages above and the installer */
 #define IDC_PIN_TOP 192

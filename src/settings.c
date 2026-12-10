@@ -81,6 +81,7 @@ static struct {
     WCHAR tag[32];   /* newer release found by the check */
     WCHAR setup[MAX_PATH];
     bool reopen;     /* the language changed: show the window again, in that language */
+    bool small_download;
     bool ocr_busy;   /* the text recognition module is being downloaded */
     bool ocr_auto;   /* opened to download it: begin at once */
     bool update_auto;/* opened via `--settings update`: check updates at once */
@@ -91,7 +92,7 @@ static struct {
     int tr_default_id, tr_list_count, tr_list_sel, tr_list_hover, tr_list_hover_part;
     unsigned tr_test_gen;
     HANDLE tr_test_cancel;
-    TrListItem tr_items[TR_SERVICES + 3];
+    TrListItem tr_items[TR_LAST_ID + 2];
     TrService tr_cur;
     WCHAR tr_source[32], tr_target[32];
     WCHAR tr_endpoint_preview[512], tr_status[256];
@@ -116,6 +117,7 @@ static void tr_init_state(void);
 static void tr_fill_form(HWND page);
 static void tr_apply_theme_edits(void);
 static void tr_test_done(void *job_ptr);
+static void tr_test_feedback(HWND page, const WCHAR *msg);
 static bool tr_handle_command(HWND page, int id, int code, HWND ctl);
 
 /* ---- talking to the background process ------------------------------------ */
@@ -1116,6 +1118,9 @@ static void ocr_show(void)
             SendMessageW(S.dlg, WM_NEXTDLGCTL, (WPARAM)S.nav[PG_OCR], TRUE); /* keep Esc/Tab working */
     EnableWindow(GetDlgItem(o, IDC_O_INSTALL), install);
     EnableWindow(GetDlgItem(o, IDC_O_REMOVE), remove);
+    EnableWindow(GetDlgItem(o, IDC_O_MODEL), !S.ocr_busy || (S.small_download && !S.ocr_cancel));
+    EnableWindow(GetDlgItem(o, IDC_O_SMALL_REMOVE), !S.ocr_busy && ocr_small_installed());
+    if (S.small_download && S.ocr_busy) EnableWindow(GetDlgItem(o, IDC_O_INSTALL), FALSE);
     ShowWindow(GetDlgItem(o, IDC_O_BAR), S.ocr_busy ? SW_SHOW : SW_HIDE);
     S.page_width[PG_OCR] = 0;
     layout_pages();
@@ -1129,23 +1134,23 @@ static void ocr_progress(int pct, void *ctx)
 
 static DWORD WINAPI ocr_thread(void *p)
 {
-    (void)p;
-    int r = ocr_get(&S.ocr_cancel, ocr_progress, NULL);
+    int r = p ? ocr_small_get(&S.ocr_cancel, ocr_progress, NULL) : ocr_get(&S.ocr_cancel, ocr_progress, NULL);
     PostMessageW(S.dlg, WM_APP_OCR_DONE, (WPARAM)r, 0);
     return 0;
 }
 
-static void ocr_install(void)
+static void ocr_install(bool small)
 {
     if (S.ocr_busy) { /* the button says Cancel now */
         InterlockedExchange(&S.ocr_cancel, 1);
         ocr_show();
         return;
     }
-    if (S.portable || ocr_installed())
+    if (!small && (S.portable || ocr_installed()))
         return;
     S.ocr_cancel = 0;
-    HANDLE t = CreateThread(NULL, 0, ocr_thread, NULL, 0, NULL);
+    S.small_download = small;
+    HANDLE t = CreateThread(NULL, 0, ocr_thread, (void *)(UINT_PTR)small, 0, NULL);
     if (!t)
         return;
     CloseHandle(t);
@@ -1159,6 +1164,11 @@ static void ocr_done(int result)
 {
     S.ocr_busy = false;
     S.ocr_cancel = 0;
+    if (S.small_download && result == OCR_GET_OK) {
+        S.cfg.ocr_small = true;
+        if (!apply()) result = OCR_GET_WRITE;
+    }
+    S.small_download = false;
     SetDlgItemTextW(S.page[PG_OCR], IDC_O_STATUS,
                     result == OCR_GET_NET ? T(U_DOWNLOAD_FAILED) : result == OCR_GET_CHECK ? T(O_CHECK_FAILED)
                     : result == OCR_GET_WRITE ? T(O_WRITE_FAILED) : L"");
@@ -1821,8 +1831,23 @@ static void page_command(HWND page, int id, int code, HWND ctl)
     case IDC_U_INSTALL:
         upd_install();
         break;
+    case IDC_O_MODEL:
+        if (S.ocr_busy || !S.cfg.ocr_small || !ocr_small_installed()) ocr_install(true);
+        else {
+            S.cfg.ocr_small = false;
+            apply();
+            ocr_show();
+        }
+        break;
+    case IDC_O_SMALL_REMOVE:
+        if (ocr_small_remove()) {
+            S.cfg.ocr_small = false;
+            apply();
+        } else SetDlgItemTextW(page, IDC_O_STATUS, T(O_WRITE_FAILED));
+        ocr_show();
+        break;
     case IDC_O_INSTALL:
-        ocr_install();
+        ocr_install(false);
         break;
     case IDC_O_REMOVE:
         SetDlgItemTextW(page, IDC_O_STATUS, ocr_remove() ? L"" : T(O_WRITE_FAILED));
@@ -3668,7 +3693,7 @@ static void tr_make_subtitle(const TrService *s, WCHAR *out, int cap)
             lstrcpynW(out, L"Chat Completions", cap);
         }
     } else {
-        lstrcpynW(out, L"HTTP JSON", cap);
+        lstrcpynW(out, tr_provider_name(s->type), cap);
     }
 }
 
@@ -3708,8 +3733,8 @@ static void tr_reload_list(int prefer_id, bool keep_draft)
     S.tr_list_sel = 0;
     TrService *tmp = mem_alloc(sizeof *tmp);
     if (tmp) {
-        const int builtins[2] = {0, TR_OFFLINE_ID};
-        for (int b = 0; b < 2; b++) {
+        const int builtins[] = {0, TR_INDEX_ID, TR_YOUDAO_ID, TR_BAIDU_ID, TR_MICROSOFT_ID, TR_OFFLINE_ID};
+        for (int b = 0; b < COUNTOF(builtins); b++) {
             if (tr_load(builtins[b], tmp) && S.tr_list_count < COUNTOF(S.tr_items)) {
                 TrListItem *it = &S.tr_items[S.tr_list_count++];
                 it->id = tmp->id;
@@ -3734,7 +3759,7 @@ static void tr_reload_list(int prefer_id, bool keep_draft)
         it->id = -1;
         it->type = S.tr_cur.type;
         lstrcpynW(it->name,
-                  S.tr_cur.name[0] ? S.tr_cur.name : (S.tr_cur.type == TR_CHAT ? L"Chat Completions" : L"HTTP JSON"),
+                  S.tr_cur.name[0] ? S.tr_cur.name : tr_provider_name(S.tr_cur.type),
                   COUNTOF(it->name));
         tr_make_subtitle(&S.tr_cur, it->subtitle, COUNTOF(it->subtitle));
         S.tr_list_sel = S.tr_list_count++;
@@ -3829,10 +3854,10 @@ static void tr_fill_form(HWND page)
                 SendMessageW(dst, CB_SETCURSEL, k - 1, 0);
         }
     }
-    if (S.tr_cur.type == TR_CHAT || S.tr_cur.type == TR_HTTP) {
+    if (S.tr_cur.type != TR_GOOGLE && S.tr_cur.type != TR_OFFLINE) {
         SetDlgItemTextW(page, TR_NAME, S.tr_cur.name);
         SetDlgItemTextW(page, TR_URL, S.tr_cur.url);
-        SetDlgItemTextW(page, TR_MODEL, S.tr_cur.model);
+        SetDlgItemTextW(page, TR_MODEL, S.tr_cur.type >= TR_AZURE ? S.tr_cur.account : S.tr_cur.model);
         SetDlgItemTextW(page, TR_HEADER, S.tr_cur.header);
         SetDlgItemTextW(page, TR_KEY, L"");
         WCHAR num[16];
@@ -3865,20 +3890,22 @@ static WCHAR *tr_alloc_ctrl_text(HWND h)
 static bool tr_read_form(HWND page, TrService *s)
 {
     *s = S.tr_cur;
-    if (s->type == TR_GOOGLE || s->type == TR_OFFLINE)
+    if (s->type == TR_GOOGLE || s->type == TR_OFFLINE || s->id == TR_INDEX_ID)
         return true;
     if (GetDlgItem(page, TR_NAME))
         GetDlgItemTextW(page, TR_NAME, s->name, COUNTOF(s->name));
-    if (GetDlgItem(page, TR_URL))
+    if (s->type < TR_AZURE && GetDlgItem(page, TR_URL))
         GetDlgItemTextW(page, TR_URL, s->url, COUNTOF(s->url));
-    if (GetDlgItem(page, TR_MODEL))
+    if (s->type >= TR_AZURE)
+        GetDlgItemTextW(page, TR_MODEL, s->account, COUNTOF(s->account));
+    else if (GetDlgItem(page, TR_MODEL))
         GetDlgItemTextW(page, TR_MODEL, s->model, COUNTOF(s->model));
     if (GetDlgItem(page, TR_HEADER))
         GetDlgItemTextW(page, TR_HEADER, s->header, COUNTOF(s->header));
-    if (GetDlgItem(page, TR_OPTIONS))
+    if (s->type < TR_AZURE && GetDlgItem(page, TR_OPTIONS))
         GetDlgItemTextW(page, TR_OPTIONS, s->options, COUNTOF(s->options));
     HWND auth_cb = GetDlgItem(page, TR_AUTH);
-    if (auth_cb) {
+    if (auth_cb && s->type < TR_AZURE) {
         int a = (int)SendMessageW(auth_cb, CB_GETCURSEL, 0, 0);
         if (a >= 0)
             s->auth = a;
@@ -3886,13 +3913,21 @@ static bool tr_read_form(HWND page, TrService *s)
     BOOL valid = TRUE;
     if (GetDlgItem(page, TR_TIMEOUT))
         s->timeout = (int)GetDlgItemInt(page, TR_TIMEOUT, &valid, FALSE);
-    if (!valid || !tr_validate(s)) {
-        tr_set_status(page, T(TR_CONFIG_ERROR));
-        tr_refresh_layout(page);
+    if (s->type >= TR_AZURE && s->type <= TR_BAIDU) {
+        const WCHAR *field = valid ? tr_official_invalid_field(s) : T(TR_TIMEOUT);
+        if (field) {
+            Str message = {0};
+            str_addf(&message, T(TR_CHECK_FIELD), field);
+            tr_test_feedback(page, message.p ? message.p : field);
+            str_free(&message);
+            return false;
+        }
+    } else if (!valid || !tr_validate(s)) {
+        tr_test_feedback(page, T(TR_CONFIG_ERROR));
         return false;
     }
     HWND key_ed = GetDlgItem(page, TR_KEY);
-    if (s->auth != TR_AUTH_NONE && key_ed) {
+    if ((s->auth != TR_AUTH_NONE || s->type >= TR_AZURE) && key_ed) {
         WCHAR *key = tr_alloc_ctrl_text(key_ed);
         if (!key)
             return false;
@@ -3904,8 +3939,7 @@ static bool tr_read_form(HWND page, TrService *s)
         SecureZeroMemory(key, (size_t)(lstrlenW(key) + 1) * sizeof(WCHAR));
         mem_free(key);
         if (!ok) {
-            tr_set_status(page, T(TR_KEY_ERROR));
-            tr_refresh_layout(page);
+            tr_test_feedback(page, T(TR_KEY_ERROR));
             return false;
         }
     }
@@ -3936,9 +3970,7 @@ static void tr_test_start(HWND page)
 {
     if (S.tr_testing) {
         tr_test_cancel_now();
-        tr_set_status(page, T(TR_CANCELLED));
-        SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
-        tr_refresh_layout(page);
+        tr_test_feedback(page, T(TR_CANCELLED));
         return;
     }
     TrTestJob *j = mem_alloc(sizeof *j);
@@ -3964,16 +3996,13 @@ static void tr_test_start(HWND page)
         CloseHandle(dup);
         CloseHandle(j->cancel);
         mem_free(j);
-        tr_set_status(page, T(TR_NETWORK));
-        tr_refresh_layout(page);
+        tr_test_feedback(page, T(TR_NETWORK));
         return;
     }
     CloseHandle(t);
     S.tr_test_cancel = dup;
     S.tr_testing = true;
-    tr_set_status(page, T(TR_WORKING));
-    SetDlgItemTextW(page, TR_TEST, T(TR_CANCEL));
-    tr_refresh_layout(page);
+    tr_test_feedback(page, T(TR_WORKING));
 }
 
 static void tr_test_done(void *job_ptr)
@@ -4003,10 +4032,7 @@ static void tr_test_done(void *job_ptr)
                 str_addf(&status, L" (%u)", j->result.error);
         }
         HWND page = S.page[PG_TRANSLATE];
-        tr_set_status(page, status.p ? status.p : L"");
-        if (page)
-            SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
-        tr_refresh_layout(page);
+        tr_test_feedback(page, status.p ? status.p : L"");
         str_free(&status);
     }
     str_free(&j->result.text);
@@ -4064,16 +4090,14 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
                               id == TR_KEY || id == TR_TIMEOUT || id == TR_OPTIONS)) {
         if (S.tr_testing) {
             tr_test_cancel_now();
-            SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
-            tr_set_status(page, T(TR_TEST_HINT));
-            tr_refresh_layout(page);
+            tr_test_feedback(page, T(TR_TEST_HINT));
         }
         if (id == TR_NAME) {
             GetDlgItemTextW(page, TR_NAME, S.tr_cur.name, COUNTOF(S.tr_cur.name));
             if (S.tr_list_sel >= 0 && S.tr_list_sel < S.tr_list_count) {
                 lstrcpynW(S.tr_items[S.tr_list_sel].name,
                           S.tr_cur.name[0] ? S.tr_cur.name
-                                           : (S.tr_cur.type == TR_CHAT ? L"Chat Completions" : L"HTTP JSON"),
+                                           : tr_provider_name(S.tr_cur.type),
                           COUNTOF(S.tr_items[S.tr_list_sel].name));
                 InvalidateRect(GetDlgItem(page, PREF_TR_LIST), NULL, FALSE);
             }
@@ -4089,7 +4113,10 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
                 SetDlgItemTextW(page, PREF_TR_ENDPOINT, S.tr_endpoint_preview);
             }
         } else if (id == TR_MODEL) {
-            GetDlgItemTextW(page, TR_MODEL, S.tr_cur.model, COUNTOF(S.tr_cur.model));
+            if (S.tr_cur.type >= TR_AZURE)
+                GetDlgItemTextW(page, TR_MODEL, S.tr_cur.account, COUNTOF(S.tr_cur.account));
+            else
+                GetDlgItemTextW(page, TR_MODEL, S.tr_cur.model, COUNTOF(S.tr_cur.model));
             if (S.tr_list_sel >= 0 && S.tr_list_sel < S.tr_list_count) {
                 tr_make_subtitle(&S.tr_cur, S.tr_items[S.tr_list_sel].subtitle,
                                  COUNTOF(S.tr_items[S.tr_list_sel].subtitle));
@@ -4148,9 +4175,22 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
         return false;
     switch (id) {
     case PREF_TR_ADD_CHAT:
-    case PREF_TR_ADD_HTTP:
+    case PREF_TR_ADD_HTTP: {
+        int type = TR_CHAT;
+        if (id == PREF_TR_ADD_HTTP) {
+            HMENU menu = CreatePopupMenu();
+            if (!menu) return true;
+            const int types[] = {TR_HTTP, TR_AZURE, TR_YOUDAO, TR_BAIDU};
+            for (int i = 0; i < COUNTOF(types); ++i)
+                AppendMenuW(menu, MF_STRING, types[i], tr_provider_name(types[i]));
+            RECT rc;
+            GetWindowRect(GetDlgItem(page, id), &rc);
+            type = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rc.left, rc.bottom, 0, page, NULL);
+            DestroyMenu(menu);
+            if (!type) return true;
+        }
         tr_test_cancel_now();
-        tr_defaults(&S.tr_cur, id == PREF_TR_ADD_CHAT ? TR_CHAT : TR_HTTP);
+        tr_defaults(&S.tr_cur, type);
         S.tr_is_draft = true;
         S.tr_clear_key = false;
         S.tr_adv_open = (S.tr_cur.type == TR_HTTP);
@@ -4161,6 +4201,7 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
         tr_fill_form(page);
         SetFocus(GetDlgItem(page, TR_NAME));
         return true;
+    }
     case TR_DUPLICATE: {
         TrService *dup = mem_alloc(sizeof *dup);
         if (!dup)
@@ -4207,7 +4248,7 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
         return true;
     }
     case TR_DELETE:
-        if (!S.tr_is_draft && S.tr_cur.id > 0) {
+        if (!S.tr_is_draft && S.tr_cur.id > 0 && S.tr_cur.id <= TR_SERVICES) {
             if (pref_alert(T(TR_DELETE_CONFIRM), true) != IDOK)
                 return true;
             if (tr_delete(S.tr_cur.id)) {
@@ -4247,7 +4288,7 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
             tr_apply_theme_edits();
         }
         if (!had_mdl && GetDlgItem(page, TR_MODEL))
-            SetDlgItemTextW(page, TR_MODEL, S.tr_cur.model);
+            SetDlgItemTextW(page, TR_MODEL, S.tr_cur.type >= TR_AZURE ? S.tr_cur.account : S.tr_cur.model);
         S.tr_loading = false;
         return true;
     }
@@ -4320,8 +4361,16 @@ static void draw_tr_list(HWND h, HDC dc)
         COLORREF wbg = style.high ? row_bg : tone(row_bg, sel ? style.accent : style.ink, style.dark ? (sel ? 36 : 16) : (sel ? 22 : 7));
         px_round((float)wx, (float)wy, (float)(wx + well), (float)(wy + well), (float)dip(h, 7), wbg);
         int isz = dip(h, 16), ix = wx + (well - isz) / 2;
-        int icon = it->type == TR_GOOGLE ? IC_TRANSLATE : it->type == TR_OFFLINE ? IC_SAVE
-                 : it->type == TR_CHAT   ? IC_AGENT     : IC_SLIDERS;
+        int icon;
+        switch (it->type) {
+        case TR_GOOGLE:  icon = IC_TR_GOOGLE; break;
+        case TR_CHAT:    icon = it->id == TR_INDEX_ID ? IC_TR_BILIBILI : IC_AGENT; break;
+        case TR_OFFLINE: icon = IC_TR_BERGAMOT; break;
+        case TR_YOUDAO:  icon = IC_TR_YOUDAO; break;
+        case TR_BAIDU:   icon = IC_TR_BAIDU; break;
+        case TR_AZURE:   icon = IC_TR_MICROSOFT; break;
+        default:         icon = IC_SLIDERS; break;
+        }
         pref_icon((RECT){ix, row.top, ix + isz, row.bottom}, icon,
                   sel ? (style.high ? style.on_accent : style.sel_accent) : style.ink);
 
@@ -4526,6 +4575,22 @@ static LRESULT CALLBACK trlist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 }
 
 #include "preferences_pages.inc"
+
+static void tr_test_feedback(HWND page, const WCHAR *msg)
+{
+    tr_set_status(page, msg);
+    if (!page) return;
+    SetDlgItemTextW(page, TR_TEST, S.tr_testing ? T(TR_CANCEL) : T(TR_TEST_LABEL));
+
+    /* Normally only these two captions change. Reflow only if a wrapped
+     * result needs more room than the status control already has. */
+    RECT rc;
+    if (GetClientRect(GetDlgItem(page, PREF_TR_STATUS), &rc)) {
+        Flow flow = {.page = page};
+        if (measured(&flow, S.tr_status, rc.right, style.body) + 1 > rc.bottom)
+            tr_refresh_layout(page);
+    }
+}
 
 static void populate_page(int i);
 static int rail_width(HWND h, int width)
@@ -4837,7 +4902,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (S.start_page == PG_ABOUT && S.update_auto)
                 upd_check();
             if (S.start_page == PG_OCR && S.ocr_auto)
-                ocr_install();
+                ocr_install(false);
         }
         S.ocr_auto = false;
         S.update_auto = false;
@@ -5022,7 +5087,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if ((int)wp == PG_OCR) {
                 ocr_show(); /* it may have been installed or removed meanwhile */
                 if (lp == 1 && !S.ocr_busy)
-                    ocr_install();
+                    ocr_install(false);
             }
         }
         return TRUE;

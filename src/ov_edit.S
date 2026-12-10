@@ -939,7 +939,11 @@ FUNC ove_hit
         jmp .Lh_ret
 
 .Lh_mosaic:                                     /* in the rectangle inflated by S(2) */
-        CORNERS
+        cmp dword ptr [rbx + AN_TOOL], T_MOSAIC
+        jne 1f
+        cmp dword ptr [rbx + AN_FILL], MOSAIC_BRUSH
+        je .Lh_pen
+1:      CORNERS
         MDIST
         mov ecx, dword ptr [rsi + CX_S2]
         neg ecx
@@ -1293,6 +1297,11 @@ FUNC pick_handles
         mov eax, dword ptr [r8 + AN_TOOL]
         cmp eax, T_ARROW
         je ov_arrow_handles
+        cmp eax, T_MOSAIC
+        jne 1f
+        cmp dword ptr [r8 + AN_FILL], MOSAIC_BRUSH
+        je .Lph_none
+1:
         movsxd r9, dword ptr [r8 + AN_NPT]
         mov r8, qword ptr [r8 + AN_PT]
         lea r9, [r8 + r9*8 - 8]

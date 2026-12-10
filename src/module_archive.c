@@ -1,5 +1,6 @@
 /* Shared bounded module hashing and DEFLATE decoding, extracted from ocr_get.c. */
 #include "module_archive.h"
+#include <bcrypt.h>
 /* ---- SHA-256 ---- */
 
 static const uint32_t kSha[64] = {
@@ -32,8 +33,26 @@ static void sha_block(uint32_t h[8], const uint8_t *p)
         h[i] += s[i];
 }
 
+/* Windows 10 provides built-in hash handles. Loading bcrypt here keeps
+ * model verification off the capture startup path. */
+static bool system_hash(BCRYPT_ALG_HANDLE algorithm, const BYTE *data, DWORD bytes, BYTE *digest, DWORD length)
+{
+    HMODULE dll = LoadLibraryExW(L"bcrypt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dll) return false;
+    __typeof__(&BCryptHash) hash = (void *)GetProcAddress(dll, "BCryptHash");
+    bool ok = hash && hash(algorithm, NULL, 0, (BYTE *)data, bytes, digest, length) >= 0;
+    FreeLibrary(dll);
+    return ok;
+}
+
+bool win_md5(const BYTE *data, DWORD bytes, BYTE digest[16])
+{
+    return system_hash(BCRYPT_MD5_ALG_HANDLE, data, bytes, digest, 16);
+}
+
 void module_sha256(const uint8_t *p, size_t n, uint8_t out[32])
 {
+    if (n <= MAXDWORD && system_hash(BCRYPT_SHA256_ALG_HANDLE, p, (DWORD)n, out, 32)) return;
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     uint8_t tail[128] = {0};
     size_t whole = n & ~(size_t)63, rest = n - whole, pad = rest < 56 ? 64 : 128;
@@ -247,4 +266,19 @@ bool module_inflate(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen
     }
     mem_free(lit);
     return ok && s.outpos == outlen;
+}
+
+bool module_verify_file(const WCHAR *path, DWORD expected_size, const uint8_t expected_hash[32])
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size; bool ok = GetFileSizeEx(file, &size) && size.QuadPart == expected_size;
+    HANDLE map = ok ? CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+    void *data = map ? MapViewOfFile(map, FILE_MAP_READ, 0, 0, expected_size) : NULL;
+    uint8_t actual[32];
+    if (data) module_sha256(data, expected_size, actual);
+    ok = data && !memcmp(actual, expected_hash, sizeof actual);
+    if (data) UnmapViewOfFile(data);
+    if (map) CloseHandle(map);
+    CloseHandle(file); return ok;
 }

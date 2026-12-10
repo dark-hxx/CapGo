@@ -25,9 +25,9 @@
 
 ## ✨ 能做什麼
 
-- **截圖與標註**：區域、視窗和控制項截圖，曲線箭頭、文字、馬賽克、螢光筆，支援復原與重做。
+- **截圖與標註**：區域、視窗和控制項截圖，曲線箭頭、文字、矩形與畫筆馬賽克、螢光筆，支援復原與重做。
 - **貼圖與長截圖**：將圖片或文字釘在桌面，捲動拼接長圖；另有取色器、螢幕尺規與十字線。
-- **OCR 與翻譯**：選用的本機文字 / 表格辨識和隱私遮擋，支援線上文字 / 圖片翻譯與選用的離線翻譯。
+- **OCR 與翻譯**：系統 OCR 或選用的 PP-OCR 本機辨識，支援表格、隱私遮擋、斜排與直排譯圖、線上和離線翻譯。
 - **錄製與自訂**：錄製 MP4 / GIF，支援暫停、音訊與游標設定；提供主題、快捷鍵、帶即時預覽的獨立工具列設定頁和命令列。
 - **AI Agent 與 CLI 整合**：`CapGo.com` 提供顯示器/視窗列舉、精準視窗與暫存截圖、自動捲動長截圖、隱私自動打碼、批次圖片標註文字、MP4/GIF 錄製、無頭本機 OCR（含座標框）、剪貼簿讀寫與貼圖管理；偏好設定內建獨立 **AI Agent** 分頁一鍵設定 `PATH` 與安裝 Skill（支援 `.agents`、Claude Code、Cursor、Antigravity、Codex、Grok），亦提供標準 [Agent Skill](../skills/capgo/SKILL.md)。
 
@@ -35,7 +35,7 @@
 
 ## 🚀 開始使用
 
-發布後可從 [Releases](https://github.com/dark-hxx/CapGo/releases) 取得安裝版或免安裝版。啟動後常駐系統匣，按 **F1** 截圖、**F3** 貼圖；**F4** 截圖辨識文字（需 OCR 模組）。選取範圍內按 **Enter** 複製、**Ctrl+S** 儲存、**Ctrl+T** 貼圖。
+發布後可從 [Releases](https://github.com/dark-hxx/CapGo/releases) 取得安裝版或免安裝版。啟動後常駐系統匣，按 **F1** 截圖、**F3** 貼圖；**F4** 截圖辨識文字（需可用的系統 OCR 或 PP-OCR）。選取範圍內按 **Enter** 複製、**Ctrl+S** 儲存、**Ctrl+T** 貼圖。
 
 完整功能與快捷鍵見 [功能清單](../FEATURES.md)，翻譯設定見 [使用說明](translation.md)，AI Agent 整合見 [Agent 與命令列指南](agent-cli.md)（簡體中文，支援 `npx skills add dark-hxx/CapGo -g` 安裝 Skill）。從原始碼建置，請先將 MinGW-w64 的 `gcc` 與 `windres` 加入 PATH：
 

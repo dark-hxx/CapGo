@@ -51,6 +51,7 @@ typedef struct {
     int theme;                        /* THEME_* */
     ToolbarLayout toolbar;
     int detect;                       /* DETECT_* (ov_layout.inc) */
+    bool ocr_small;
     int privacy_whole_line;           /* 0: sensitive values only, 1: their whole OCR line */
     int name;                         /* which of the NAME_COUNT file names (name_format) */
     bool app_name;                    /* the program whose window was captured goes in front of the file's name */

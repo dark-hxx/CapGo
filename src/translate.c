@@ -64,10 +64,26 @@ static bool member_string(const Json *j, const WCHAR *path, Str *s)
 {
     return json_string(j, json_pointer(j, path), s);
 }
+const WCHAR *tr_official_invalid_field(const TrService *s)
+{
+    if (!*s->name) return T(TR_NAME);
+    if (lstrcmpW(s->url, tr_provider_url(s->type))) return T(TR_URL);
+    if (s->timeout < 1 || s->timeout > 300) return T(TR_TIMEOUT);
+    const WCHAR *account = s->type == TR_AZURE ? T(TR_REGION) :
+                           s->type == TR_YOUDAO ? T(TR_YOUDAO_APP_ID) : T(TR_BAIDU_APPID);
+    if (s->type != TR_AZURE && !*s->account) return account;
+    for (const WCHAR *p = s->account; *p; ++p)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-'))
+            return account;
+    return NULL;
+}
+
 bool tr_validate(const TrService *s)
 {
     if (s->type == TR_OFFLINE) return s->id == TR_OFFLINE_ID;
     if (s->type == TR_GOOGLE) return s->id == 0;
+    if (s->type >= TR_AZURE && s->type <= TR_BAIDU)
+        return tr_official_invalid_field(s) == NULL;
     if (!*s->name || !*s->url || s->type < TR_CHAT || s->type > TR_HTTP || s->auth < 0 || s->auth > TR_AUTH_HEADER ||
         s->timeout < 1 || s->timeout > 300 || (s->auth == TR_AUTH_HEADER && !safe_header(s->header)) ||
         (s->type == TR_CHAT && !*s->model) || !http_url_allowed(s->url)) return false;
@@ -114,7 +130,7 @@ void tr_endpoint(const TrService *s, Str *url)
     }
     str_free(&path); json_free(&j);
 }
-static void encode_url(Str *out, const WCHAR *text)
+void tr_encode_url(Str *out, const WCHAR *text)
 {
     int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, NULL, 0, NULL, NULL);
     char *buf = n ? mem_alloc(n) : NULL;
@@ -146,6 +162,11 @@ void tr_run(const TrService *s, const WCHAR *text, const WCHAR *source, const WC
     int n = lstrlenW(text);
     if (!n) { r->code = TR_EMPTY; return; }
     if (n > TR_TEXT_LIMIT || (s->type == TR_GOOGLE && n > 4000)) { r->code = TR_LIMIT; return; }
+    if (s->type >= TR_AZURE && s->type <= TR_BAIDU) {
+        tr_picture_batch(s, &text, 1, source, target, cancel, r);
+        r->ms = now_ms() - started;
+        return;
+    }
     if (s->type == TR_OFFLINE) {
         tr_offline_run(text, source, target, s->timeout, cancel, r); r->ms = now_ms() - started; return;
     }
@@ -156,8 +177,8 @@ void tr_run(const TrService *s, const WCHAR *text, const WCHAR *source, const WC
     tr_endpoint(s, &url);
     str_add(&headers, L"Accept: application/json\r\n");
     if (s->type == TR_GOOGLE) {
-        str_add(&url, L"?client=gtx&dt=t&sl="); encode_url(&url, source);
-        str_add(&url, L"&tl="); encode_url(&url, target); str_add(&url, L"&q="); encode_url(&url, text);
+        str_add(&url, L"?client=gtx&dt=t&sl="); tr_encode_url(&url, source);
+        str_add(&url, L"&tl="); tr_encode_url(&url, target); str_add(&url, L"&q="); tr_encode_url(&url, text);
     } else {
         str_add(&headers, L"Content-Type: application/json; charset=utf-8\r\n");
         int h = json_pointer(&options, L"/headers");
@@ -179,6 +200,7 @@ void tr_run(const TrService *s, const WCHAR *text, const WCHAR *source, const WC
                       json_parse(&two, expanded.p) && json_string(&two, 0, &decoded);
             if (ok) {
                 str_add(&body, L"{\"model\":"); str_add_json(&body, s->model);
+                if (s->id == TR_INDEX_ID) str_add(&body, L",\"temperature\":0,\"chat_template_kwargs\":{\"enable_thinking\":false}");
                 str_add(&body, L",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":"); str_add_json(&body, decoded.p ? decoded.p : L"");
                 str_add(&body, L"},{\"role\":\"user\",\"content\":"); str_add_json(&body, text); str_add(&body, L"}]}");
             }

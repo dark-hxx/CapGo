@@ -32,6 +32,18 @@ static bool put_string(const WCHAR *path, const WCHAR *group, const WCHAR *key, 
     bool ok = encoded.p && encoded.n < 32760 && WritePrivateProfileStringW(group, key, encoded.p, path);
     str_free(&encoded); return ok;
 }
+const WCHAR *tr_provider_name(int type)
+{
+    switch (type) {
+    case TR_AZURE: return L"Microsoft Azure Translator";
+    case TR_YOUDAO: return T(TR_YOUDAO_NAME);
+    case TR_BAIDU: return T(TR_BAIDU_NAME);
+    case TR_GOOGLE: return L"Google";
+    case TR_OFFLINE: return T(TR_OFFLINE_NAME);
+    case TR_CHAT: return L"Chat Completions";
+    default: return L"HTTP JSON";
+    }
+}
 void tr_defaults(TrService *s, int type)
 {
     memset(s, 0, sizeof *s);
@@ -42,6 +54,10 @@ void tr_defaults(TrService *s, int type)
         s->id = 0; lstrcpyW(s->name, L"Google");
         lstrcpyW(s->url, L"https://translate.googleapis.com/translate_a/single");
         lstrcpyW(s->options, L"{}");
+    } else if (type >= TR_AZURE && type <= TR_BAIDU) {
+        lstrcpyW(s->name, tr_provider_name(type));
+        lstrcpyW(s->url, tr_provider_url(type));
+        lstrcpyW(s->options, L"{}");
     } else if (type == TR_CHAT) {
         s->auth = TR_AUTH_BEARER;
         lstrcpyW(s->name, L"Chat Completions");
@@ -51,19 +67,50 @@ void tr_defaults(TrService *s, int type)
         lstrcpyW(s->options, L"{\r\n  \"body\": {\"q\": \"${text}\", \"source\": \"${source}\", \"target\": \"${target}\", \"format\": \"text\"},\r\n  \"result\": \"/translatedText\",\r\n  \"error\": \"/error\",\r\n  \"headers\": {},\r\n  \"languages\": {\"zh-CN\": \"zh\", \"zh-TW\": \"zt\"}\r\n}");
     }
 }
+static int preset_type(int id)
+{
+    switch (id) {
+    case TR_YOUDAO_ID: return TR_YOUDAO;
+    case TR_BAIDU_ID: return TR_BAIDU;
+    case TR_MICROSOFT_ID: return TR_AZURE;
+    default: return -1;
+    }
+}
+
 bool tr_load(int id, TrService *s)
 {
+    if (id == TR_INDEX_ID) {
+        tr_defaults(s, TR_CHAT);
+        s->id = id;
+        s->auth = TR_AUTH_NONE;
+        lstrcpyW(s->name, L"Bilibili Index-Translate");
+        lstrcpyW(s->model, L"Index-Translate-2B");
+        lstrcpyW(s->url, L"https://index-translate.bilibili.com/v1");
+        return true;
+    }
     if (id == TR_OFFLINE_ID) { tr_defaults(s, TR_OFFLINE); return true; }
     if (!id) { tr_defaults(s, TR_GOOGLE); return true; }
-    if (id < 1 || id > TR_SERVICES) return false;
+    int type = preset_type(id);
+    if (id < 1 || (id > TR_SERVICES && type < 0)) return false;
     WCHAR path[MAX_PATH], group[32]; config_file(path); section(id, group);
+    if (type >= 0) {
+        tr_defaults(s, type);
+        s->id = id;
+        if (id == TR_YOUDAO_ID) lstrcpyW(s->name, T(TR_YOUDAO_BUILTIN));
+        if (id == TR_MICROSOFT_ID) lstrcpyW(s->name, T(TR_MICROSOFT_BUILTIN));
+        get_string(path, group, L"name", s->name, COUNTOF(s->name));
+        get_string(path, group, L"account", s->account, COUNTOF(s->account));
+        get_string(path, group, L"secret", s->secret, COUNTOF(s->secret));
+        s->timeout = GetPrivateProfileIntW(group, L"timeout", s->timeout, path);
+        return true;
+    }
     memset(s, 0, sizeof *s); s->id = id;
     if (!get_string(path, group, L"name", s->name, COUNTOF(s->name))) return false;
     s->type = GetPrivateProfileIntW(group, L"type", TR_CHAT, path);
     s->auth = GetPrivateProfileIntW(group, L"auth", TR_AUTH_NONE, path);
     s->timeout = GetPrivateProfileIntW(group, L"timeout", 30, path);
 #define READ(field) get_string(path, group, TR_WIDE(#field), s->field, COUNTOF(s->field))
-    READ(url); READ(model); READ(header); READ(options); READ(secret);
+    READ(account); READ(url); READ(model); READ(header); READ(options); READ(secret);
 #undef READ
     return true;
 }
@@ -111,10 +158,10 @@ bool tr_save(TrService *s)
         for (id = 1; id <= TR_SERVICES && tr_load(id, test); id++) {}
         mem_free(test);
     }
-    if (id < 1 || id > TR_SERVICES) { ReleaseMutex(lock); CloseHandle(lock); return false; }
+    if (id < 1 || (id > TR_SERVICES && preset_type(id) != s->type)) { ReleaseMutex(lock); CloseHandle(lock); return false; }
     bool ok = begin_file(path, temp); section(id, group);
 #define WRITE(field) if (ok) ok = put_string(temp, group, TR_WIDE(#field), s->field)
-    WRITE(name); WRITE(url); WRITE(model); WRITE(header); WRITE(options); WRITE(secret);
+    WRITE(account); WRITE(name); WRITE(url); WRITE(model); WRITE(header); WRITE(options); WRITE(secret);
 #undef WRITE
     wsprintfW(number, L"%d", s->type); if (ok) ok = WritePrivateProfileStringW(group, L"type", number, temp);
     wsprintfW(number, L"%d", s->auth); if (ok) ok = WritePrivateProfileStringW(group, L"auth", number, temp);

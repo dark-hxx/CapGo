@@ -17,7 +17,21 @@ static bool agent_home_dir(WCHAR *out, int cap)
     CreateDirectoryW(out, NULL);
     return true;
 }
+#include "../src/translate.h"
+static bool mock_translation;
+static void preferences_test_run(const TrService *s, const WCHAR *text, const WCHAR *source, const WCHAR *target,
+                                 HANDLE cancel, TrResult *result)
+{
+    if (!mock_translation) {
+        tr_run(s, text, source, target, cancel, result);
+        return;
+    }
+    result->code = TR_OK;
+    str_add(&result->text, L"Hello!");
+}
+#define tr_run preferences_test_run
 #include "../src/settings.c"
+#undef tr_run
 
 static HWND test_daemon;
 HWND preferences_test_daemon(void) { return test_daemon; }
@@ -557,7 +571,57 @@ static void check_translate(HWND window)
               GetDlgItem(p, PREF_TR_ADD_HTTP) != NULL && GetDlgItem(p, PREF_TR_SRC) != NULL &&
               GetDlgItem(p, PREF_TR_DST) != NULL && GetDlgItem(p, PREF_TR_KEYS) != NULL,
           "Translate page missing list, add buttons, language selectors, or shortcut link");
-    check(S.tr_list_count >= 2, "Translate service list missing Google or Offline entry");
+    int index_row = -1;
+    for (int i = 0; i < S.tr_list_count; ++i)
+        if (S.tr_items[i].id == TR_INDEX_ID) index_row = i;
+    check(index_row >= 0, "Translate service list missing Index");
+    if (index_row >= 0) {
+        tr_select_row(p, index_row);
+        check(ctrl_visible(p, TR_DEFAULT) && !ctrl_visible(p, TR_SAVE), "Index should be a built-in service");
+        HWND test = GetDlgItem(p, TR_TEST), languages = GetDlgItem(p, PREF_TR_SRC);
+        SetFocus(test);
+        int pos = S.scroll[SB_VERT];
+        RECT button, below, current;
+        GetWindowRect(test, &button);
+        GetWindowRect(languages, &below);
+        mock_translation = true;
+        click(PG_TRANSLATE, TR_TEST);
+        check(S.tr_testing && !lstrcmpW(S.tr_status, T(TR_WORKING)), "Test service did not enter working state");
+        GetWindowRect(test, &current);
+        check(EqualRect(&button, &current) && GetFocus() == test, "Test button moved or lost focus on start");
+        DWORD began = GetTickCount();
+        while (S.tr_testing && GetTickCount() - began < 2000) {
+            pump();
+            Sleep(1);
+        }
+        mock_translation = false;
+        GetWindowRect(languages, &current);
+        check(!S.tr_testing && wcsstr(S.tr_status, L"Hello!") && EqualRect(&below, &current) &&
+                  S.scroll[SB_VERT] == pos && GetFocus() == test,
+              "Test result moved the controls, focus, or scroll position");
+    }
+    int youdao_row = -1;
+    for (int i = 0; i < S.tr_list_count; ++i)
+        if (S.tr_items[i].id == TR_YOUDAO_ID) youdao_row = i;
+    check(youdao_row >= 0, "Translate service list missing built-in Youdao");
+    if (youdao_row < 0) return;
+    tr_select_row(p, youdao_row);
+    check(!ctrl_visible(p, TR_DELETE), "Built-in service should not offer deletion");
+    check(ctrl_visible(p, TR_MODEL) && ctrl_visible(p, TR_KEY) && !ctrl_visible(p, TR_AUTH),
+          "Official service should expose account and secret fields");
+    SetDlgItemTextW(p, TR_KEY, L"fixture-secret");
+    SetDlgItemTextW(p, TR_MODEL, L"");
+    click(PG_TRANSLATE, TR_TEST);
+    check(!S.tr_testing && wcsstr(S.tr_status, T(TR_YOUDAO_APP_ID)),
+          "Youdao should identify the missing application ID when only a key is supplied");
+    SetDlgItemTextW(p, TR_MODEL, L"app123");
+    TrService official = {0};
+    check(tr_read_form(p, &official) && !lstrcmpW(official.account, L"app123"),
+          "Official service account was not preserved");
+    click(PG_TRANSLATE, TR_SAVE);
+    check(S.tr_cur.id == TR_YOUDAO_ID && tr_load(TR_YOUDAO_ID, &official) &&
+              !lstrcmpW(official.account, L"app123") && !tr_delete(TR_YOUDAO_ID),
+          "Saving built-in service lost its fixed ID or account");
 
     click(PG_TRANSLATE, PREF_TR_ADD_CHAT);
     check(S.tr_is_draft && S.tr_cur.type == TR_CHAT && ctrl_visible(p, TR_NAME) && ctrl_visible(p, TR_URL) &&

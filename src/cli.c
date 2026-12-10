@@ -722,7 +722,7 @@ static int cmd_ocr(int ac, WCHAR **av, bool json)
         print_fail(json, EXIT_USAGE, L"usage", T(ERR_TIMEOUT_VAL));
         return EXIT_USAGE;
     }
-    if (!cli_ocr_ready()) {
+    if (!cli_ocr_ready() && spawn_helper_pipe(L" --ocr-probe", NULL, 120000) != EXIT_OK) {
         print_fail(json, EXIT_FAIL, L"ocr_missing", T(ERR_OCR_MISSING));
         return EXIT_FAIL;
     }

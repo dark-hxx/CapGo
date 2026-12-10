@@ -828,7 +828,7 @@ static void reload(void)
     lang_init(NULL);
     Config c;
     config_load(&c);
-    ocr_refresh(); /* the module may have been installed or removed there: its buttons and hotkeys follow */
+    ocr_refresh(D.hwnd); /* the module may have been installed or removed there: its buttons and hotkeys follow */
     apply_config(&c, true);
 }
 
@@ -3441,6 +3441,12 @@ static LRESULT CALLBACK daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (lp && !lstrcmpW((const WCHAR *)lp, L"ImmersiveColorSet"))
             theme_apply();
         return 0;
+    case WM_APP_OCR_AVAILABLE:
+        if (ocr_probe_done(wp != 0))
+            for (int id = 1; id < HK_COUNT; id++)
+                if (id == HK_OCR || id == HK_OCRCOPY || id == HK_TRANSLATE_CAPTURE)
+                    hotkey_apply(id, D.cfg.mod[id], D.cfg.vk[id]);
+        return 0;
     case WM_APP_PREFERENCES: {
         if (wp == SETTINGS_RELEASE_KEYS) {
             release_hotkeys();
@@ -3648,7 +3654,7 @@ static int daemon_main(HINSTANCE inst, int argc, WCHAR **argv, bool from_cli, in
     }
     D.wm_taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     ChangeWindowMessageFilterEx(D.hwnd, D.wm_taskbar, MSGFLT_ALLOW, NULL);
-    ocr_refresh();
+    ocr_refresh(D.hwnd);
     if (!ov_init(inst, D.hwnd) || !pin_init(inst, D.hwnd))
         return EXIT_FAIL;
 
@@ -3729,6 +3735,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         return shortcuts_main(inst);
     if (argc > 1 && arg_eq(argv[1], L"--update-check"))
         return update_check_main();
+    if (argc == 2 && arg_eq(argv[1], L"--ocr-probe")) return ocr_system_probe() ? EXIT_OK : EXIT_FAIL;
     if (argc > 1 && (arg_eq(argv[1], L"--ocr") || arg_eq(argv[1], L"--ocr-file") || arg_eq(argv[1], L"--ocr-check") || arg_eq(argv[1], L"--privacy-file")))
         return ocr_helper(argc, argv);
     if (argc > 2 && arg_eq(argv[1], L"--quick-save"))

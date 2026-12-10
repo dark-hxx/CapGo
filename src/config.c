@@ -463,6 +463,7 @@ bool config_load(Config *c)
     load_toolbar_more(&c->toolbar.action_folded, L"toolbar_actions_more", toolbar_action_names, 0, TB_ACT_COUNT - 1,
                       path);
     c->toolbar.fold = GetPrivateProfileIntW(L"CapGo", L"toolbar_fold", 1, path) != 0;
+    c->ocr_small = GetPrivateProfileIntW(L"CapGo", L"ocr_small", 0, path) == 1;
     c->privacy_whole_line = GetPrivateProfileIntW(L"CapGo", L"privacy_whole_line", 0, path) == 1;
     c->tray = GetPrivateProfileIntW(L"CapGo", L"tray", 1, path) != 0;
     c->pin_top = GetPrivateProfileIntW(L"CapGo", L"pin_top", 1, path) != 0;
@@ -520,6 +521,7 @@ bool config_save(const Config *c)
     str_addf(&s, L"block_fullscreen=%d\r\nblock_apps=%s\r\n", c->block_fullscreen ? 1 : 0, c->block_apps);
     str_addf(&s, L"capture=%s\r\ntray=%d\r\nauto_update=%d\r\npin_top=%d\r\npin_text=%d\r\n", c->gdi ? L"gdi" : L"dxgi",
              c->tray ? 1 : 0, c->auto_update ? 1 : 0, c->pin_top ? 1 : 0, c->pin_text ? 1 : 0);
+    str_addf(&s, L"ocr_small=%d\r\n", c->ocr_small);
     str_addf(&s, L"privacy_whole_line=%d\r\n", c->privacy_whole_line);
     str_add(&s, L"toolbar_tools=");
     for (int i = 0; i < COUNTOF(c->toolbar.order); i++) {

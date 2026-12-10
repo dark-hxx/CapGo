@@ -38,6 +38,7 @@ void d_arrow(const Surf *s, float x0, float y0, float x1, float y1, float w, uin
 
 /* Pixelate r on dst; block averages are read from src (may equal dst). */
 void d_mosaic(const Surf *dst, const Surf *src, RECT r, int block);
+void d_mosaic_brush(const Surf *dst, const Surf *src, const POINT *points, int count, int width);
 void d_gaussian_blur(const Surf *dst, const Surf *src, RECT r, int size);
 /* r shows its own middle z times larger, read from src (may equal dst). */
 void d_lens(const Surf *dst, const Surf *src, RECT r, int z);
@@ -54,6 +55,7 @@ enum {
     IC_CURSOR, IC_COPY, IC_FOLDER,
     IC_SLIDERS, IC_CAPTURE, IC_VIDEO, IC_KEYBOARD, IC_REFRESH, IC_INFO, IC_HELP,
     IC_AGENT, IC_AG_AGENTS, IC_AG_CLAUDE, IC_AG_CURSOR, IC_AG_AGY, IC_AG_CODEX, IC_AG_GROK,
+    IC_TR_GOOGLE, IC_TR_BILIBILI, IC_TR_YOUDAO, IC_TR_BAIDU, IC_TR_MICROSOFT, IC_TR_BERGAMOT,
 };
 /* Draw a toolbar icon into the box (x, y, size, size). */
 void d_icon(const Surf *s, int icon, float x, float y, float size, uint32_t c);

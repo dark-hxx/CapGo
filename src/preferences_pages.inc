@@ -416,8 +416,10 @@ static void line_edit_well(Flow *f, int label_id, const WCHAR *label, int edit_i
     int lines = measured(f, label, width, style.body);
     int h = MAXI(dip(p, 44), lines + dip(p, 18)), control = dip(p, 30), line = dip(p, 20);
     HWND lbl = widget(f, label_id, ROW_TEXT, label, f->x, y + (h - lines) / 2, width, lines + 1);
-    if (lbl)
+    if (lbl) {
+        SetWindowTextW(lbl, label);
         ShowWindow(lbl, SW_SHOW);
+    }
     int wx = f->x + f->w - field, wy = y + (h - control) / 2;
     if (deck[f->which].wells < DECK_WELLS)
         deck[f->which].well[deck[f->which].wells++] = (DeckWell){{wx, wy, wx + field, wy + control}, edit_id};
@@ -469,6 +471,12 @@ static void line_buttons_row(Flow *f, const int *ids, const WCHAR *const *labels
     for (int i = 0; i < count; i++) {
         bw[i] = action_width(f, labels[i]);
         bh[i] = button_height(f, labels[i], bw[i]);
+        if (ids[i] == TR_TEST) {
+            int idle = action_width(f, T(TR_TEST_LABEL)), busy = action_width(f, T(TR_CANCEL));
+            bw[i] = MAXI(idle, busy);
+            int idle_h = button_height(f, T(TR_TEST_LABEL), bw[i]), busy_h = button_height(f, T(TR_CANCEL), bw[i]);
+            bh[i] = MAXI(idle_h, busy_h);
+        }
         total_bw += bw[i] + (i ? gap : 0);
         max_bh = MAXI(max_bh, bh[i]);
     }
@@ -752,7 +760,7 @@ static int compose_page(int which, int width, bool create)
             PREF_TR_ENDPOINT, PREF_TR_LBL_MODEL, TR_MODEL, PREF_TR_LBL_AUTH, TR_AUTH, PREF_TR_LBL_HEADER, TR_HEADER,
             PREF_TR_LBL_KEY, TR_KEY, PREF_TR_KEY_STATE, TR_CLEAR_KEY, PREF_TR_LBL_TIMEOUT, TR_TIMEOUT,
             PREF_TR_ADV_TOGGLE, PREF_TR_OPT_HINT, TR_OPTIONS, PREF_TR_NOTICE,
-            TR_SAVE, TR_DEFAULT, TR_TEST, TR_DUPLICATE, TR_DELETE, PREF_TR_STATUS,
+            TR_SAVE, TR_DEFAULT, TR_DUPLICATE, TR_DELETE,
             PREF_TR_LBL_SRC, PREF_TR_SRC, PREF_TR_LBL_DST, PREF_TR_DST, PREF_TR_KEYS,
         };
         for (int i = 0; i < COUNTOF(tr_all_ids); i++) {
@@ -770,15 +778,15 @@ static int compose_page(int which, int width, bool create)
                 ShowWindow(l, SW_SHOW);
             f->y += lh;
             const int add_ids[] = {PREF_TR_ADD_CHAT, PREF_TR_ADD_HTTP};
-            const WCHAR *add_lbls[] = {T(TR_ADD_CHAT), T(TR_ADD_HTTP)};
+            const WCHAR *add_lbls[] = {T(TR_ADD_CHAT), T(TR_ADD_PROVIDER)};
             line_buttons_row(f, add_ids, add_lbls, NULL, 2, 0, NULL);
         }
         card_close(f);
 
         head(f, T(TR_CONFIG_HEAD));
         card_open(f);
-        if (S.tr_cur.type == TR_GOOGLE) {
-            line_kv_text(f, PREF_TR_LBL_TYPE, T(TR_TYPE), PREF_TR_TYPE_VAL, L"Google", LOOK_MUTED);
+        if (S.tr_cur.type == TR_GOOGLE || S.tr_cur.id == TR_INDEX_ID) {
+            line_kv_text(f, PREF_TR_LBL_TYPE, T(TR_TYPE), PREF_TR_TYPE_VAL, S.tr_cur.name, LOOK_MUTED);
             line_kv_text(f, PREF_TR_LBL_URL, T(TR_URL), PREF_TR_URL_RO, S.tr_cur.url, LOOK_MUTED);
             {
                 int y = row(f), nh = measured(f, T(TR_SERVICE_NOTICE), f->w, style.body);
@@ -815,8 +823,12 @@ static int compose_page(int which, int width, bool create)
         } else {
             line_edit_well(f, PREF_TR_LBL_NAME, T(TR_NAME), TR_NAME, ROW_EDIT);
             line_kv_text(f, PREF_TR_LBL_TYPE, T(TR_TYPE), PREF_TR_TYPE_VAL,
-                         S.tr_cur.type == TR_CHAT ? L"Chat Completions" : L"HTTP JSON", LOOK_MUTED);
-            line_edit_well(f, PREF_TR_LBL_URL, T(TR_URL), TR_URL, ROW_EDIT);
+                         tr_provider_name(S.tr_cur.type), LOOK_MUTED);
+            bool official = S.tr_cur.type >= TR_AZURE;
+            if (official)
+                line_kv_text(f, PREF_TR_LBL_URL, T(TR_URL), PREF_TR_URL_RO, S.tr_cur.url, LOOK_MUTED);
+            else
+                line_edit_well(f, PREF_TR_LBL_URL, T(TR_URL), TR_URL, ROW_EDIT);
             if (S.tr_cur.type == TR_CHAT && S.tr_endpoint_preview[0]) {
                 int y = row(f);
                 int eh = measured(f, L"Ag", f->w, style.body);
@@ -831,15 +843,19 @@ static int compose_page(int which, int width, bool create)
             }
             if (S.tr_cur.type == TR_CHAT)
                 line_edit_well(f, PREF_TR_LBL_MODEL, T(TR_MODEL), TR_MODEL, ROW_EDIT);
-            line_pair_text(f, PREF_TR_LBL_AUTH, T(TR_AUTH), TR_AUTH, ROW_COMBO);
-            {
+            if (official) {
+                const WCHAR *account = S.tr_cur.type == TR_AZURE ? T(TR_REGION) :
+                                       S.tr_cur.type == TR_YOUDAO ? T(TR_YOUDAO_APP_ID) : T(TR_BAIDU_APPID);
+                line_edit_well(f, PREF_TR_LBL_MODEL, account, TR_MODEL, ROW_EDIT);
+            } else {
+                line_pair_text(f, PREF_TR_LBL_AUTH, T(TR_AUTH), TR_AUTH, ROW_COMBO);
                 HWND lbl = GetDlgItem(p, PREF_TR_LBL_AUTH), cb = GetDlgItem(p, TR_AUTH);
                 if (lbl) ShowWindow(lbl, SW_SHOW);
                 if (cb) ShowWindow(cb, SW_SHOW);
             }
             if (S.tr_cur.auth == TR_AUTH_HEADER)
                 line_edit_well(f, PREF_TR_LBL_HEADER, T(TR_HEADER), TR_HEADER, ROW_EDIT);
-            if (S.tr_cur.auth != TR_AUTH_NONE) {
+            if (official || S.tr_cur.auth != TR_AUTH_NONE) {
                 line_edit_well(f, PREF_TR_LBL_KEY, T(TR_KEY), TR_KEY, ROW_EDIT_PASS);
                 if (S.tr_cur.secret[0])
                     line_row_action(f, PREF_TR_KEY_STATE, S.tr_clear_key ? T(TR_KEY_WILL_CLEAR) : T(TR_KEY_SAVED_SHORT),
@@ -847,7 +863,7 @@ static int compose_page(int which, int width, bool create)
                                     S.tr_clear_key ? LOOK_PLAIN : LOOK_DANGER);
             }
             line_edit_well(f, PREF_TR_LBL_TIMEOUT, T(TR_TIMEOUT), TR_TIMEOUT, ROW_EDIT);
-            {
+            if (!official) {
                 int y = row(f), ah = MAXI(dip(p, 42), measured(f, T(TR_ADV_OPTIONS), MAXI(1, f->w - dip(p, 22)), style.body) + dip(p, 16));
                 HWND adv = widget(f, PREF_TR_ADV_TOGGLE, ROW_ACTION, T(TR_ADV_OPTIONS), f->x, y, f->w, ah);
                 look(adv, LOOK_DISCLOSE);
@@ -857,7 +873,7 @@ static int compose_page(int which, int width, bool create)
                 }
                 f->y += ah;
             }
-            if (S.tr_adv_open) {
+            if (!official && S.tr_adv_open) {
                 if (S.tr_cur.type == TR_HTTP)
                     line_edit_well(f, PREF_TR_LBL_MODEL, T(TR_MODEL), TR_MODEL, ROW_EDIT);
                 {
@@ -877,11 +893,11 @@ static int compose_page(int which, int width, bool create)
             const WCHAR *lbls[5] = {T(TR_SAVE), T(TR_DEFAULT), S.tr_testing ? T(TR_CANCEL) : T(TR_TEST_LABEL),
                                     T(TR_DUPLICATE), T(TR_DELETE)};
             int looks[5] = {LOOK_PRIMARY, LOOK_PLAIN, LOOK_PLAIN, LOOK_PLAIN, LOOK_DANGER};
-            int n = (!S.tr_is_draft && S.tr_cur.id > 0) ? 5 : 4;
+            int n = (!S.tr_is_draft && S.tr_cur.id > 0 && S.tr_cur.id <= TR_SERVICES) ? 5 : 4;
             line_buttons_row(f, ids, lbls, looks, n, 0, NULL);
         }
         card_close(f);
-        footnote(f, PREF_TR_STATUS, 0);
+        footnote(f, PREF_TR_STATUS, 48);
 
         if (!S.tr_modal) {
             head(f, T(TR_LANG_HEAD));
@@ -941,16 +957,17 @@ static int compose_page(int which, int width, bool create)
     case PG_OCR:
         card_open(f);
         line_text_help(f, IDC_O_STATE, S.ocr_state, 44, S_O_HINT);
-        if (!S.portable) {
-            line_buttons(f, IDC_O_INSTALL, T(O_INSTALL_BTN), IDC_O_REMOVE, T(O_REMOVE_BTN));
-            if (S.ocr_busy)
-                line_progress(f, IDC_O_BAR);
-            else
-                widget(f, IDC_O_BAR, ROW_PROGRESS, NULL, f->x, f->y, f->w, dip(p, 6)); /* hidden until a download */
-        }
-        card_close(f);
         if (!S.portable)
-            footnote(f, IDC_O_STATUS, 40);
+            line_buttons(f, IDC_O_INSTALL, T(O_INSTALL_BTN), IDC_O_REMOVE, T(O_REMOVE_BTN));
+        line_buttons(f, IDC_O_MODEL, S.small_download && S.ocr_busy ? T(O_CANCEL_BTN) :
+                     !ocr_small_installed() ? T(O_SMALL_INSTALL) : S.cfg.ocr_small ? T(O_TINY_USE) : T(O_SMALL_USE),
+                     IDC_O_SMALL_REMOVE, T(O_SMALL_REMOVE));
+        if (S.ocr_busy)
+            line_progress(f, IDC_O_BAR);
+        else
+            widget(f, IDC_O_BAR, ROW_PROGRESS, NULL, f->x, f->y, f->w, dip(p, 6));
+        card_close(f);
+        footnote(f, IDC_O_STATUS, 40);
         break;
     case PG_ABOUT: {
         card_open(f);

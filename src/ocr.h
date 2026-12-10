@@ -5,11 +5,14 @@
 #pragma once
 #include "common.h"
 
+enum { OCR_HORIZONTAL, OCR_SLANTED, OCR_VERTICAL };
 typedef struct {
     RECT rc;       /* where the line is in the picture */
     float score;   /* how sure the model is, 0..1 */
     int text, len; /* its characters: chars.p[text .. text + len) */
     int row;       /* lines side by side share a row; rows count from the top */
+    int direction;
+    POINT quad[4]; /* local reading axis; TL, TR, BR, BL of the rectified strip */
 } OcrLine;
 
 typedef struct {
@@ -17,9 +20,15 @@ typedef struct {
     int n;
     Str chars;
     Str centers;   /* optional CTC positions, one normalized 0..65535 coordinate per UTF-16 unit */
+    bool system; /* line boxes produced by Windows OCR */
     double ms_find, ms_read; /* finding the lines, reading them */
 } OcrOut;
 
+bool ocr_small_installed(void);
+bool ocr_small_selected(void);
+bool ocr_small_verified(void);
+bool ocr_small_remove(void);
+int ocr_small_get(volatile LONG *cancel, void (*progress)(int, void *), void *ctx);
 bool ocr_installed(void); /* are the module's files there */
 void ocr_dir(WCHAR *dir, int cap); /* the module's folder: "ocr" next to the program */
 
@@ -48,8 +57,12 @@ bool ocr_run(const uint32_t *px, int stride, int w, int h, float screen, bool lo
 /* ocr_ui.c, the background program's side: what the user asks for. All of it is done
  * by a helper process (CapGo.exe --ocr) that also owns the windows. */
 extern uint8_t ocr_panel_on; /* the text panel shows, or a text capture waits for its selection: refresh calls ocr_follow */
-extern uint8_t ocr_there;    /* the module is installed: the text buttons and menu entries show */
-void ocr_refresh(void);      /* look again whether it is (at start, after the preferences) */
+extern uint8_t ocr_there;    /* a local OCR engine is available to ordinary text actions */
+#define WM_APP_OCR_AVAILABLE (WM_APP + 84)
+void ocr_refresh(HWND daemon);
+bool ocr_probe_done(bool available);
+bool ocr_system_probe(void);
+bool ocr_system_read(const uint32_t *px, int stride, int w, int h, OcrOut *out);      /* look again whether it is (at start, after the preferences) */
 void ocr_capture(bool copy); /* a capture for its text, from a hotkey or the command line */
 bool ocr_capture_mode(int mode); /* 1 panel, 2 clipboard, 3 translate, 4 privacy masks */
 void ocr_then(int mode);     /* WM_APP_OCR_THEN: its selection is made */

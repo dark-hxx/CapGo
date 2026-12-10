@@ -2086,7 +2086,11 @@ FUNC grab_target
         mov dword ptr [rcx + AN_FILL], 0
         jmp 1f
 .Lgt_solid:
-        cmp eax, T_HIGHLIGHT
+        cmp eax, T_MOSAIC
+        jne 2f
+        cmp dword ptr [rcx + AN_FILL], MOSAIC_BRUSH
+        je 1f
+2:      cmp eax, T_HIGHLIGHT
         je .Lgt_frame
         MOSAIC_OR_LENS eax
         jne 1f
@@ -2366,7 +2370,11 @@ FUNC begin_draw
         mov rdx, rbx
         call anno_push
         mov eax, dword ptr OV(OV_TOOL)
-        sub eax, T_PEN
+        cmp eax, T_MOSAIC
+        jne 1f
+        cmp dword ptr OV(OV_ACT + AN_FILL), MOSAIC_BRUSH
+        je 2f
+1:      sub eax, T_PEN
         cmp eax, T_MARKER - T_PEN
         jbe 2f
         lea rcx, OV(OV_ACT)
@@ -2414,7 +2422,12 @@ FUNC end_draw
         cmp eax, T_ELLIPSE
         je .Led_box
         cmp eax, T_MOSAIC
-        je .Led_box
+        jne 1f
+        cmp dword ptr OV(OV_ACT + AN_FILL), MOSAIC_BRUSH
+        jne .Led_box
+        xor edx, edx
+        jmp .Led_commit
+1:
         cmp eax, T_SPOT                 /* and the magnifier */
         jae .Led_box
         cmp eax, T_LINE

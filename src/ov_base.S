@@ -1409,7 +1409,11 @@ FUNC anno_bounds
         je .Lab_pen
         cmp ecx, T_MARKER
         je .Lab_pen
-        cmp ecx, T_NUMBER
+        cmp ecx, T_MOSAIC
+        jne 1f
+        cmp dword ptr [rsi + AN_FILL], MOSAIC_BRUSH
+        je .Lab_pen
+1:      cmp ecx, T_NUMBER
         je .Lab_number
         lea eax, [rcx - 1]
         cmp eax, T_HIGHLIGHT - 1
@@ -1723,8 +1727,18 @@ FUNC anno_render
         cmp ecx, T_ELLIPSE
         je .Lar_ellipse
         cmp ecx, T_MOSAIC
-        je .Lar_box
-        cmp ecx, T_LENS
+        jne 1f
+        cmp dword ptr [rbx + AN_FILL], MOSAIC_BRUSH
+        jne .Lar_box
+        mov rcx, rsi
+        mov rdx, r12
+        mov r8, r11
+        mov r9d, r10d
+        mov eax, dword ptr [rbx + AN_SIZE]
+        mov dword ptr [rsp + 32], eax
+        call d_mosaic_brush
+        jmp .Lar_ret
+1:      cmp ecx, T_LENS
         je .Lar_box
         cmp ecx, T_SPOT
         jne .Lar_ret

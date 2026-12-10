@@ -239,6 +239,26 @@ ICONS = [
     ("IC_AG_GROK", "grok-slash",
      '<path d="M18.5 5.5A8.5 8.5 0 1 0 19.8 14" />'
      '<path d="M4.5 19.5 19.5 4.5" />'),
+    # Compact service marks for the monochrome preferences list.
+    ("IC_TR_GOOGLE", "translate-google",
+     '<path d="M18 6a8.3 8.3 0 1 0 2.4 7H13" />'),
+    ("IC_TR_BILIBILI", "translate-bilibili",
+     '<path d="m7 3 3 3m7-3-3 3" /><rect x="2.5" y="6.5" width="19" height="14" rx="3.5" />'
+     '<path d="m6.5 12 2-1m7 0 2 1" /><path d="m10 15 2 1 2-1" />'),
+    ("IC_TR_YOUDAO", "translate-youdao",
+     '<path d="M3.5 5c1 6 4.4 8.4 9.5 8.4M20 4c-2 5-4.2 8-8 12l-5.5 5" />'),
+    ("IC_TR_BAIDU", "translate-baidu",
+     '<circle data-op="disc" cx="4.2" cy="10.3" r="2.4" /><circle data-op="disc" cx="9.1" cy="5.8" r="2.6" />'
+     '<circle data-op="disc" cx="15.5" cy="5.5" r="2.5" /><circle data-op="disc" cx="20" cy="10.4" r="2.4" />'
+     '<polygon data-op="convex" points="4.9,18.1 6,15.6 11,10.6 13,10.6 18,15.6 19,18.1 16,21 8,21" />'),
+    ("IC_TR_MICROSOFT", "translate-microsoft",
+     '<rect data-op="rect" x="2.5" y="2.5" width="8.5" height="8.5" />'
+     '<rect data-op="rect" x="13" y="2.5" width="8.5" height="8.5" />'
+     '<rect data-op="rect" x="2.5" y="13" width="8.5" height="8.5" />'
+     '<rect data-op="rect" x="13" y="13" width="8.5" height="8.5" />'),
+    ("IC_TR_BERGAMOT", "translate-bergamot",
+     '<circle cx="11" cy="14" r="7.5" /><path d="M11 6.5C12 2 16 1.8 20 2c-1 4-4.2 5.7-8.2 5" />'
+     '<path d="M6.8 14.5a4.5 4.5 0 0 0 3.2 3.8" />'),
 ]
 
 

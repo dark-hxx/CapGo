@@ -394,7 +394,7 @@ bool ov_style_command(int id)
         put_int(OV_TIP, 0);
         return true;
     }
-    bool mosaic = id == B_PIXELATE || id == B_BLUR;
+    bool mosaic = id >= B_PIXELATE && id <= B_MOSAIC_BRUSH;
     bool arrow = id == B_ARROW_SOLID || id == B_ARROW_DASHED;
     bool gradient = id == B_STROKE_GRADIENT;
     if (gradient || arrow || mosaic || (id >= B_FILL && id <= B_FILL + SHAPE_GRADIENT)) {
@@ -409,12 +409,17 @@ bool ov_style_command(int id)
             fill = (fill_style() & STROKE_GRADIENT) | (id == B_ARROW_DASHED ? STROKE_DASHED : 0);
         } else if (mosaic) {
             if (tool != T_MOSAIC) return true;
-            fill = id == B_BLUR ? MOSAIC_BLUR : 0;
+            fill = id - B_PIXELATE;
         } else {
             if (tool != T_RECT && tool != T_ELLIPSE) return true;
             fill = id - B_FILL;
         }
         OvAnno *a = picked();
+        if (a && mosaic && (a->fill == MOSAIC_BRUSH) != (fill == MOSAIC_BRUSH)) {
+            pick_clear();
+            put_int(OV_TOOL, T_MOSAIC);
+            a = NULL;
+        }
         if (a && a->fill != fill) {
             OvAnno old = {0};
             if (!anno_copy(&old, a) || !op_push(OP_EDIT, get_int(OV_PICK), &old)) return true;
@@ -472,7 +477,7 @@ bool ov_style_active(int id)
     if (id == B_MORE) return ov_more_visible() || ov_more_has_tool(get_int(OV_TOOL));
     if (id == B_STROKE_GRADIENT) return (fill_style() & STROKE_GRADIENT) != 0;
     if (id == B_ARROW_SOLID || id == B_ARROW_DASHED) return !!(fill_style() & STROKE_DASHED) == (id == B_ARROW_DASHED);
-    if (id == B_PIXELATE || id == B_BLUR) return (fill_style() == MOSAIC_BLUR) == (id == B_BLUR);
+    if (id >= B_PIXELATE && id <= B_MOSAIC_BRUSH) return fill_style() == id - B_PIXELATE;
     if (id == B_SPOT_MODE || id == B_HIGHLIGHT_MODE) {
         const OvAnno *a = picked();
         bool highlight = a ? a->tool == T_HIGHLIGHT : O[OV_HIGHLIGHT] != 0;
@@ -490,6 +495,7 @@ const WCHAR *ov_style_tip(int id)
     case B_ARROW_SOLID: return T(ARROW_SOLID);
     case B_ARROW_DASHED: return T(ARROW_DASHED);
     case B_PIXELATE: return T(MOSAIC_PIXELATE);
+    case B_MOSAIC_BRUSH: return T(MOSAIC_BRUSH_LABEL);
     case B_BLUR: return T(MOSAIC_GAUSSIAN);
     case B_SPOT_MODE: return T(TIP_TOOL10);
     case B_HIGHLIGHT_MODE: return T(AREA_HIGHLIGHTER);
@@ -577,12 +583,12 @@ bool ov_style_button(const Surf *s, int id, const RECT *button, const RECT *band
         }
         return true;
     }
-    if (id == B_PIXELATE || id == B_BLUR) {
+    if (id >= B_PIXELATE && id <= B_MOSAIC_BRUSH) {
         uint32_t ink = ui_pal[ov_style_active(id) ? P_ICON_ON : P_ICON];
         float width = (float)(button->right - button->left);
         float cx = button->left + width * .5f, cy = (button->top + button->bottom) * .5f;
-        if (id == B_PIXELATE) {
-            d_icon(s, IC_MOSAIC, cx - width * .3f, cy - width * .3f, width * .6f, ink);
+        if (id != B_BLUR) {
+            d_icon(s, id == B_PIXELATE ? IC_MOSAIC : IC_PEN, cx - width * .3f, cy - width * .3f, width * .6f, ink);
         } else {
             for (int i = 5; i > 0; --i)
                 d_disc(s, cx, cy, width * .065f * i, ink, (6 - i) * 25);
@@ -1234,7 +1240,11 @@ void ov_preview_draw(const Surf *s)
         break;
     }
     case T_MOSAIC:
-        if (g.blur) {
+        if (g.style == MOSAIC_BRUSH) {
+            float r = g.px * .5f;
+            pm_ring(s, g.cx, g.cy, MAXI(0.f, r - 1.f), r, 0x1C1C1E, 220, false, 0.f, 0.f);
+            pm_ring(s, g.cx, g.cy, r, r + 1.f, 0xFFFFFF, 220, false, 0.f, 0.f);
+        } else if (g.blur) {
             float r = MAXI(10.f * g.sc, g.px * .85f);
             for (int i = 4; i >= 1; --i)
                 pm_disc(s, g.cx, g.cy, r * i * .25f, 0xD8D8DE, 45);
