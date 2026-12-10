@@ -72,6 +72,7 @@ static struct {
     WCHAR tag[32];   /* newer release found by the check */
     WCHAR setup[MAX_PATH];
     bool reopen;     /* the language changed: show the window again, in that language */
+    bool small_download;
     bool ocr_busy;   /* the text recognition module is being downloaded */
     bool ocr_auto;   /* opened to download it: begin at once */
     bool portable;   /* the program by itself, not installed */
@@ -1084,6 +1085,9 @@ static void ocr_show(void)
         SendMessageW(S.dlg, WM_NEXTDLGCTL, (WPARAM)S.nav[PG_OCR], TRUE); /* keep Esc/Tab working */
     EnableWindow(GetDlgItem(o, IDC_O_INSTALL), install);
     EnableWindow(GetDlgItem(o, IDC_O_REMOVE), remove);
+    EnableWindow(GetDlgItem(o, IDC_O_MODEL), !S.ocr_busy || (S.small_download && !S.ocr_cancel));
+    EnableWindow(GetDlgItem(o, IDC_O_SMALL_REMOVE), !S.ocr_busy && ocr_small_installed());
+    if (S.small_download && S.ocr_busy) EnableWindow(GetDlgItem(o, IDC_O_INSTALL), FALSE);
     ShowWindow(GetDlgItem(o, IDC_O_BAR), S.ocr_busy ? SW_SHOW : SW_HIDE);
     S.page_width[PG_OCR] = 0;
     layout_pages();
@@ -1097,23 +1101,23 @@ static void ocr_progress(int pct, void *ctx)
 
 static DWORD WINAPI ocr_thread(void *p)
 {
-    (void)p;
-    int r = ocr_get(&S.ocr_cancel, ocr_progress, NULL);
+    int r = p ? ocr_small_get(&S.ocr_cancel, ocr_progress, NULL) : ocr_get(&S.ocr_cancel, ocr_progress, NULL);
     PostMessageW(S.dlg, WM_APP_OCR_DONE, (WPARAM)r, 0);
     return 0;
 }
 
-static void ocr_install(void)
+static void ocr_install(bool small)
 {
     if (S.ocr_busy) { /* the button says Cancel now */
         InterlockedExchange(&S.ocr_cancel, 1);
         ocr_show();
         return;
     }
-    if (S.portable || ocr_installed())
+    if (!small && (S.portable || ocr_installed()))
         return;
     S.ocr_cancel = 0;
-    HANDLE t = CreateThread(NULL, 0, ocr_thread, NULL, 0, NULL);
+    S.small_download = small;
+    HANDLE t = CreateThread(NULL, 0, ocr_thread, (void *)(UINT_PTR)small, 0, NULL);
     if (!t)
         return;
     CloseHandle(t);
@@ -1127,6 +1131,11 @@ static void ocr_done(int result)
 {
     S.ocr_busy = false;
     S.ocr_cancel = 0;
+    if (S.small_download && result == OCR_GET_OK) {
+        S.cfg.ocr_small = true;
+        if (!apply()) result = OCR_GET_WRITE;
+    }
+    S.small_download = false;
     SetDlgItemTextW(S.page[PG_OCR], IDC_O_STATUS,
                     result == OCR_GET_NET ? T(U_DOWNLOAD_FAILED) : result == OCR_GET_CHECK ? T(O_CHECK_FAILED)
                     : result == OCR_GET_WRITE ? T(O_WRITE_FAILED) : L"");
@@ -1441,8 +1450,23 @@ static void page_command(HWND page, int id, int code, HWND ctl)
     case IDC_U_INSTALL:
         upd_install();
         break;
+    case IDC_O_MODEL:
+        if (S.ocr_busy || !S.cfg.ocr_small || !ocr_small_installed()) ocr_install(true);
+        else {
+            S.cfg.ocr_small = false;
+            apply();
+            ocr_show();
+        }
+        break;
+    case IDC_O_SMALL_REMOVE:
+        if (ocr_small_remove()) {
+            S.cfg.ocr_small = false;
+            apply();
+        } else SetDlgItemTextW(page, IDC_O_STATUS, T(O_WRITE_FAILED));
+        ocr_show();
+        break;
     case IDC_O_INSTALL:
-        ocr_install();
+        ocr_install(false);
         break;
     case IDC_O_REMOVE:
         SetDlgItemTextW(page, IDC_O_STATUS, ocr_remove() ? L"" : T(O_WRITE_FAILED));
@@ -3491,7 +3515,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (S.start_page == PG_UPDATE)
             upd_check();
         if (S.start_page == PG_OCR && S.ocr_auto)
-            ocr_install();
+            ocr_install(false);
         S.ocr_auto = false;
         return FALSE;
     }
@@ -3664,7 +3688,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if ((int)wp == PG_OCR) {
                 ocr_show(); /* it may have been installed or removed meanwhile */
                 if (lp && !S.ocr_busy)
-                    ocr_install();
+                    ocr_install(false);
             }
         }
         return TRUE;

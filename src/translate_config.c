@@ -32,6 +32,18 @@ static bool put_string(const WCHAR *path, const WCHAR *group, const WCHAR *key, 
     bool ok = encoded.p && encoded.n < 32760 && WritePrivateProfileStringW(group, key, encoded.p, path);
     str_free(&encoded); return ok;
 }
+const WCHAR *tr_provider_name(int type)
+{
+    switch (type) {
+    case TR_AZURE: return L"Microsoft Azure Translator";
+    case TR_YOUDAO: return T(TR_YOUDAO_NAME);
+    case TR_BAIDU: return T(TR_BAIDU_NAME);
+    case TR_GOOGLE: return L"Google";
+    case TR_OFFLINE: return T(TR_OFFLINE_NAME);
+    case TR_CHAT: return L"Chat Completions";
+    default: return L"HTTP JSON";
+    }
+}
 void tr_defaults(TrService *s, int type)
 {
     memset(s, 0, sizeof *s);
@@ -41,6 +53,10 @@ void tr_defaults(TrService *s, int type)
     } else if (type == TR_GOOGLE) {
         s->id = 0; lstrcpyW(s->name, L"Google");
         lstrcpyW(s->url, L"https://translate.googleapis.com/translate_a/single");
+        lstrcpyW(s->options, L"{}");
+    } else if (type >= TR_AZURE && type <= TR_BAIDU) {
+        lstrcpyW(s->name, tr_provider_name(type));
+        lstrcpyW(s->url, tr_provider_url(type));
         lstrcpyW(s->options, L"{}");
     } else if (type == TR_CHAT) {
         s->auth = TR_AUTH_BEARER;
@@ -53,6 +69,15 @@ void tr_defaults(TrService *s, int type)
 }
 bool tr_load(int id, TrService *s)
 {
+    if (id == TR_INDEX_ID) {
+        tr_defaults(s, TR_CHAT);
+        s->id = id;
+        s->auth = TR_AUTH_NONE;
+        lstrcpyW(s->name, L"Bilibili Index-Translate");
+        lstrcpyW(s->model, L"Index-Translate-2B");
+        lstrcpyW(s->url, L"https://index-translate.bilibili.com/v1");
+        return true;
+    }
     if (id == TR_OFFLINE_ID) { tr_defaults(s, TR_OFFLINE); return true; }
     if (!id) { tr_defaults(s, TR_GOOGLE); return true; }
     if (id < 1 || id > TR_SERVICES) return false;
@@ -63,7 +88,7 @@ bool tr_load(int id, TrService *s)
     s->auth = GetPrivateProfileIntW(group, L"auth", TR_AUTH_NONE, path);
     s->timeout = GetPrivateProfileIntW(group, L"timeout", 30, path);
 #define READ(field) get_string(path, group, TR_WIDE(#field), s->field, COUNTOF(s->field))
-    READ(url); READ(model); READ(header); READ(options); READ(secret);
+    READ(account); READ(url); READ(model); READ(header); READ(options); READ(secret);
 #undef READ
     return true;
 }
@@ -114,7 +139,7 @@ bool tr_save(TrService *s)
     if (id < 1 || id > TR_SERVICES) { ReleaseMutex(lock); CloseHandle(lock); return false; }
     bool ok = begin_file(path, temp); section(id, group);
 #define WRITE(field) if (ok) ok = put_string(temp, group, TR_WIDE(#field), s->field)
-    WRITE(name); WRITE(url); WRITE(model); WRITE(header); WRITE(options); WRITE(secret);
+    WRITE(account); WRITE(name); WRITE(url); WRITE(model); WRITE(header); WRITE(options); WRITE(secret);
 #undef WRITE
     wsprintfW(number, L"%d", s->type); if (ok) ok = WritePrivateProfileStringW(group, L"type", number, temp);
     wsprintfW(number, L"%d", s->auth); if (ok) ok = WritePrivateProfileStringW(group, L"auth", number, temp);

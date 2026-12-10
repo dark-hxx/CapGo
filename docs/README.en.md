@@ -27,14 +27,14 @@
 
 - **Capture and annotate** areas, windows and controls with curved arrows, text, rectangular or brush-applied pixelation, and highlights, plus undo / redo.
 - **Pin and scroll**: keep images or text on top, stitch scrolling captures, pick colors and measure with rulers or crosshairs.
-- **OCR and translation**: optional local text / table recognition and privacy masking, online text / image translation and optional offline translation.
+- **OCR and translation**: local recognition with Windows OCR or optional PP-OCR, table extraction, privacy masking, angled and vertical image translation, and online or offline translation.
 - **Record and customize**: MP4 / GIF with pause, audio and cursor settings, themes, hotkeys, a dedicated toolbar settings page with live preview, and a command-line interface.
 
 Built with C11, x86-64 assembly and native Windows APIs, without the C runtime. OCR and offline translation components are optional.
 
 ## 🚀 Get started
 
-Once published, installers and portable builds will be available on [Releases](https://github.com/dark-hxx/CapGo/releases). The app runs in the system tray. Press **F1** to capture, **F3** to pin, or **F4** for OCR (requires the module). Within a selection, **Enter** copies, **Ctrl+S** saves and **Ctrl+T** pins.
+Once published, installers and portable builds will be available on [Releases](https://github.com/dark-hxx/CapGo/releases). The app runs in the system tray. Press **F1** to capture, **F3** to pin, or **F4** for OCR (requires Windows OCR or PP-OCR). Within a selection, **Enter** copies, **Ctrl+S** saves and **Ctrl+T** pins.
 
 See the [feature list](../FEATURES.md) and [translation guide](translation.md) for details (Simplified Chinese). To build, put MinGW-w64 `gcc` and `windres` on PATH and run:
 

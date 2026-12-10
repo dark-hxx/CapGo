@@ -121,6 +121,8 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 9, "Microsoft YaHei UI", 400, 0, 0x86
 BEGIN
     LTEXT           "", IDC_O_STATE, 8, 10, 204, 10
+    PUSHBUTTON      "", IDC_O_MODEL, 8, 75, 90, 15
+    PUSHBUTTON      "", IDC_O_SMALL_REMOVE, 108, 75, 86, 15
     PUSHBUTTON      "", IDC_O_INSTALL, 8, 26, 110, 15
     PUSHBUTTON      "", IDC_O_REMOVE, 124, 26, 60, 15
     CONTROL         "", IDC_O_BAR, "msctls_progress32", 0, 8, 47, 204, 7

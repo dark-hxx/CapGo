@@ -534,16 +534,17 @@ static int compose_page(int which, int width, bool create)
     case PG_OCR:
         card_open(f);
         line_text_help(f, IDC_O_STATE, S.ocr_state, 44, S_O_HINT);
-        if (!S.portable) {
-            line_buttons(f, IDC_O_INSTALL, T(O_INSTALL_BTN), IDC_O_REMOVE, T(O_REMOVE_BTN));
-            if (S.ocr_busy)
-                line_progress(f, IDC_O_BAR);
-            else
-                widget(f, IDC_O_BAR, ROW_PROGRESS, NULL, f->x, f->y, f->w, dip(p, 6)); /* hidden until a download */
-        }
-        card_close(f);
         if (!S.portable)
-            footnote(f, IDC_O_STATUS, 40);
+            line_buttons(f, IDC_O_INSTALL, T(O_INSTALL_BTN), IDC_O_REMOVE, T(O_REMOVE_BTN));
+        line_buttons(f, IDC_O_MODEL, S.small_download && S.ocr_busy ? T(O_CANCEL_BTN) :
+                     !ocr_small_installed() ? T(O_SMALL_INSTALL) : S.cfg.ocr_small ? T(O_TINY_USE) : T(O_SMALL_USE),
+                     IDC_O_SMALL_REMOVE, T(O_SMALL_REMOVE));
+        if (S.ocr_busy)
+            line_progress(f, IDC_O_BAR);
+        else
+            widget(f, IDC_O_BAR, ROW_PROGRESS, NULL, f->x, f->y, f->w, dip(p, 6));
+        card_close(f);
+        footnote(f, IDC_O_STATUS, 40);
         break;
     case PG_UPDATE: {
         WCHAR version[128];

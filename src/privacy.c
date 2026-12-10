@@ -91,6 +91,22 @@ static void mask_span(Regions *regions, const OcrLine *line, const WCHAR *center
     RECT box = line->rc;
     int w = box.right - box.left, h = box.bottom - box.top;
     int pad = MAXI(2, MINI(w, h) / 7);
+    if (centers && line->direction != OCR_HORIZONTAL && line->quad[0].x != line->quad[1].x) {
+        int from = boundary(centers,line->len,first,65535), to = boundary(centers,line->len,end,65535);
+        RECT span = {box.right,box.bottom,box.left,box.top};
+        for (int edge = 0; edge < 2; edge++) {
+            POINT a = line->quad[edge ? 3 : 0], b = line->quad[edge ? 2 : 1];
+            for (int k = 0; k < 2; k++) {
+                int t = k ? to : from;
+                int x = a.x + (int)((int64_t)(b.x-a.x)*t/65535);
+                int y = a.y + (int)((int64_t)(b.y-a.y)*t/65535);
+                span.left = MINI(span.left,x); span.right = MAXI(span.right,x+1);
+                span.top = MINI(span.top,y); span.bottom = MAXI(span.bottom,y+1);
+            }
+        }
+        add_region(regions,span,pad);
+        return;
+    }
     if (centers) {
         if (h * 2 >= w * 3) {
             box.bottom = box.top + boundary(centers, line->len, end, h);

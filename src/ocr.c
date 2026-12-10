@@ -6,9 +6,7 @@
  * every 8 pixels of width, a probability for each character it knows; the best
  * character of each step, with repeats and blanks dropped, is the text (CTC).
  *
- * The steps and their constants follow PaddleOCR's own pipeline. One simplification:
- * a line's box is the upright rectangle around its region, which is exact for the
- * level text of a screen and loose for rotated text.
+ * Connected runs give each slanted line its reading axis and rectified crop.
  *
  * Nearly all the time is spent inside the networks, so what is done here is chosen
  * for them: every line is read by its own call, several calls at once (measured:
@@ -18,6 +16,8 @@
 #pragma GCC optimize("O2") /* the rest of the program is built for size; this file's loops are worth more */
 #include "ocr.h"
 #include "ort.h"
+#include "lang.h"
+#include <math.h>
 #include <emmintrin.h>
 
 #define DET_AREA 600000.0f  /* the detector is given about this many pixels when the screen's scaling allows */
@@ -111,12 +111,26 @@ static bool find_file(const WCHAR *dir, const WCHAR *pattern, WCHAR *path, int c
     if (h == INVALID_HANDLE_VALUE)
         return false;
     FindClose(h);
+    if (!wcschr(pattern, '*')) return true;
     if (lstrlenW(dir) + lstrlenW(fd.cFileName) + 2 > cap)
         return false;
     lstrcpyW(path, dir);
     lstrcatW(path, L"\\");
     lstrcatW(path, fd.cFileName);
     return true;
+}
+
+bool ocr_small_selected(void)
+{
+    WCHAR ini[MAX_PATH]; ini_path(ini, COUNTOF(ini));
+    return GetPrivateProfileIntW(L"CapGo", L"ocr_small", 0, ini) == 1;
+}
+bool ocr_small_installed(void)
+{
+    WCHAR dir[MAX_PATH * 2], path[MAX_PATH * 2];
+    ocr_dir(dir, COUNTOF(dir));
+    return find_file(dir, L"small\\PP-OCRv6_det_small.onnx", path, COUNTOF(path)) &&
+           find_file(dir, L"small\\PP-OCRv6_rec_small.onnx", path, COUNTOF(path));
 }
 
 bool ocr_installed(void)
@@ -152,11 +166,19 @@ static DWORD WINAPI open_thread(void *arg)
     return 0;
 }
 
-static bool nets_open(const WCHAR *dir, const OrtSessionOptions *det, const OrtSessionOptions *rec)
+static bool nets_open(const WCHAR *dir, bool small, const OrtSessionOptions *det, const OrtSessionOptions *rec)
 {
-    Opening r = {&G.rec, dir, L"*rec*.onnx", rec, G.rec.s != NULL};
+    const WCHAR *detect = L"PP-OCRv6_det_tiny.onnx", *read = L"PP-OCRv6_rec_tiny.onnx";
+    WCHAR path[MAX_PATH * 2];
+    if (small) {
+        detect = L"small\\PP-OCRv6_det_small.onnx"; read = L"small\\PP-OCRv6_rec_small.onnx";
+    } else if (!find_file(dir, detect, path, COUNTOF(path)) || !find_file(dir, read, path, COUNTOF(path))) {
+        /* Earlier modules used other names and carried exactly one pair. */
+        detect = L"*det*.onnx"; read = L"*rec*.onnx";
+    }
+    Opening r = {&G.rec, dir, read, rec, G.rec.s != NULL};
     HANDLE th = r.good ? NULL : CreateThread(NULL, 0, open_thread, &r, 0, NULL);
-    bool d = G.det.s || net_open(&G.det, dir, L"*det*.onnx", det);
+    bool d = G.det.s || net_open(&G.det, dir, detect, det);
     if (th) {
         WaitForSingleObject(th, INFINITE);
         CloseHandle(th);
@@ -196,6 +218,8 @@ bool ocr_load(const WCHAR *dir, int threads)
     if (G.rec.s && G.dict_at)
         return true;
     WCHAR own[MAX_PATH * 2], path[MAX_PATH * 2];
+    bool small = !dir && ocr_small_selected() && ocr_small_installed();
+    if (small && !ocr_small_verified()) return fail(L"the Small OCR models failed verification");
     if (!dir) {
         if (!ocr_installed() && ocr_packed())
             ocr_unpack(); /* the first time: out of the program's own file, beside it */
@@ -252,7 +276,7 @@ bool ocr_load(const WCHAR *dir, int threads)
     bool good = ok(G.o.CreateSessionOptions(&det)) && ok(G.o.CreateSessionOptions(&rec)) &&
                 ok(G.o.SetIntraOpNumThreads(det, det_threads)) && ok(G.o.SetSessionGraphOptimizationLevel(det, ORT_OPTIMIZE_ALL)) &&
                 ok(G.o.SetIntraOpNumThreads(rec, rec_threads)) && ok(G.o.SetSessionGraphOptimizationLevel(rec, ORT_OPTIMIZE_ALL)) &&
-                nets_open(dir, det, rec) && dict_read();
+                nets_open(dir, small, det, rec) && dict_read();
     if (det)
         G.o.ReleaseSessionOptions(det);
     if (rec)
@@ -325,6 +349,8 @@ static void resize_map(int n, int sn, int *at, int *weight)
 typedef struct {
     int l, t, r, b; /* in the picture */
     float score;
+    int direction, length, thickness;
+    POINT quad[4];
 } Box;
 
 typedef struct {
@@ -407,6 +433,7 @@ static bool det_input(const uint32_t *px, int stride, int w, int h, float scale,
  * each run points towards its region's first run, which carries the region's box. */
 typedef struct {
     int x0, x1, y; /* x1 inclusive */
+    int shape;
     int up;        /* a run of the same region nearer its first; itself for the first */
     int l, r, b;   /* the region's box, kept in its first run (its top is that run's y) */
 } Run;
@@ -418,6 +445,88 @@ static int run_first(Run *run, int i)
         i = run[i].up;
     }
     return i;
+}
+
+/* Estimate the text baseline from the connected component, excluding other
+ * lines in its bounding rectangle. Project the two ends of every run to
+ * obtain the oriented extents without storing a point per detector pixel. */
+typedef struct {
+    double x, y, xx, xy, yy;
+    int pixels;
+    float ux, uy, u0, u1, v0, v1, score;
+    bool rotated;
+} Shape;
+
+static Shape *line_shapes(Run *runs, int n, const float *map, int stride)
+{
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        Run *r = runs+i;
+        r->shape = -1;
+        if (r->up == i && r->r-r->l >= 3 && r->b-r->y >= 3) r->shape = count++;
+    }
+    Shape *s = mem_alloc((size_t)count * sizeof *s);
+    if (!s) return NULL;
+    for (int i = 0; i < n; i++) {
+        Run *r = runs+i, *root = runs+run_first(runs,i);
+        r->shape = root->shape;
+        if (r->shape < 0) continue;
+        Shape *a = s+r->shape;
+        int length = r->x1-r->x0+1;
+        double mid = .5*(r->x0+r->x1)-root->l, y = r->y-root->y;
+        a->pixels += length;
+        a->x += length*mid; a->y += length*y;
+        a->xx += length*(mid*mid+((double)length*length-1)/12);
+        a->xy += length*mid*y; a->yy += length*y*y;
+    }
+    for (int i = 0; i < count; i++) {
+        Shape *a = s+i;
+        double xx = a->xx-a->x*a->x/a->pixels, yy = a->yy-a->y*a->y/a->pixels;
+        double xy = a->xy-a->x*a->y/a->pixels, diff = xx-yy;
+        double spread = sqrt(diff*diff+4*xy*xy);
+        if (spread < .55*(xx+yy) || xy == 0) continue;
+        double dx = diff >= 0 ? diff+spread : 2*xy;
+        double dy = diff >= 0 ? 2*xy : spread-diff;
+        double norm = sqrt(dx*dx+dy*dy);
+        bool vertical = fabs(dy) > .85*norm;
+        if ((vertical && dy < 0) || (!vertical && dx < 0)) norm = -norm;
+        a->ux = dx/norm; a->uy = dy/norm;
+        a->rotated = fabsf(a->ux) > .035f && fabsf(a->uy) > .035f;
+        a->u0 = a->v0 = 1e20f; a->u1 = a->v1 = -1e20f;
+    }
+    for (int i = 0; i < n; i++) {
+        Run *r = runs+i;
+        if (r->shape < 0 || !s[r->shape].rotated) continue;
+        Shape *a = s+r->shape;
+        for (int side = 0; side < 2; side++) {
+            int x = side ? r->x1 : r->x0;
+            float u = x*a->ux+r->y*a->uy, v = -x*a->uy+r->y*a->ux;
+            a->u0 = MINI(a->u0,u); a->u1 = MAXI(a->u1,u);
+            a->v0 = MINI(a->v0,v); a->v1 = MAXI(a->v1,v);
+        }
+        const float *row = map+(size_t)r->y*stride;
+        for (int x = r->x0; x <= r->x1; x++) a->score += row[x];
+    }
+    return s;
+}
+
+static void orient_box(Box *b, const Shape *s, float inv, int w, int h)
+{
+    float length = s->u1-s->u0, thickness = s->v1-s->v0;
+    float pad = length*thickness*BOX_GROW/(2*(length+thickness));
+    b->direction = fabsf(s->uy) > .85f ? OCR_VERTICAL : OCR_SLANTED;
+    b->length = MAXI(1,(int)((length+2*pad)*inv+.5f));
+    b->thickness = MAXI(1,(int)((thickness+2*pad)*inv+.5f));
+    b->l = w-1; b->r = 0; b->t = h-1; b->b = 0;
+    for (int k = 0; k < 4; k++) {
+        float u = k == 1 || k == 2 ? s->u1+pad : s->u0-pad;
+        float v = k >= 2 ? s->v1+pad : s->v0-pad;
+        int x = CLAMPI((int)((u*s->ux-v*s->uy-DET_PAD)*inv+.5f),0,w-1);
+        int y = CLAMPI((int)((u*s->uy+v*s->ux-DET_PAD)*inv+.5f),0,h-1);
+        b->quad[k] = (POINT){x,y};
+        b->l = MINI(b->l,x); b->r = MAXI(b->r,x);
+        b->t = MINI(b->t,y); b->b = MAXI(b->b,y);
+    }
 }
 
 /* The detector's map to boxes in the picture: the connected regions of text pixels,
@@ -508,6 +617,7 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
         uint64_t *swap = cur;
         cur = prev, prev = swap;
     }
+    Shape *shapes = line_shapes(run,nrun,p,W);
     float inv = 1.0f / d->scale;
     for (int i = 0; i < nrun && n < MAX_BOXES; i++) {
         const Run *q = &run[i];
@@ -530,6 +640,10 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
         float part[4];
         _mm_storeu_ps(part, sum4);
         float score = (sum + part[0] + part[1] + part[2] + part[3]) / (float)((bw + 1) * (bh + 1));
+        Shape *shape = shapes && q->shape >= 0 ? shapes+q->shape : NULL;
+        bool oriented = shape && shape->rotated &&
+            (shape->u1-shape->u0)*(shape->v1-shape->v0) < .9f*bw*bh;
+        if (oriented) score = shape->score/shape->pixels;
         if (score < BOX_THRESH)
             continue;
         float grow = (float)bw * (float)bh * BOX_GROW / (2.0f * (float)(bw + bh));
@@ -541,10 +655,18 @@ static int det_boxes(const float *p, const DetIn *d, int w, int h, Box *out)
         b->t = CLAMPI((int)(((float)y0 - grow - DET_PAD) * inv + 0.5f), 0, h - 1);
         b->r = CLAMPI((int)(((float)x1 + grow - DET_PAD) * inv + 0.5f), 0, w - 1);
         b->b = CLAMPI((int)(((float)y1 + grow - DET_PAD) * inv + 0.5f), 0, h - 1);
+        b->direction = OCR_HORIZONTAL; b->length = 0;
+        if (oriented) orient_box(b,shape,inv,w,h);
+        else if ((b->b-b->t)*2 >= (b->r-b->l)*3) {
+            b->direction = OCR_VERTICAL;
+            b->quad[0] = (POINT){b->r,b->t}; b->quad[1] = (POINT){b->r,b->b};
+            b->quad[2] = (POINT){b->l,b->b}; b->quad[3] = (POINT){b->l,b->t};
+        }
         b->score = score;
         if (b->r - b->l > 3 && b->b - b->t > 3)
             n++;
     }
+    mem_free(shapes);
     mem_free(bits);
     mem_free(run);
     return n;
@@ -613,6 +735,25 @@ static void rec_fill(const uint32_t *px, int stride, const Box *bx, bool turn, f
 {
     int cw = bx->r - bx->l, ch = bx->b - bx->t;
     int sw = turn ? ch : cw, sh = turn ? cw : ch; /* the source as the recognizer sees it */
+    if (bx->length) {
+        const POINT *q = bx->quad;
+        size_t plane = (size_t)W * REC_H;
+        for (int y = 0; y < REC_H; y++) {
+            float v = (y+.5f)/REC_H;
+            float lx = q[0].x+(q[3].x-q[0].x)*v, ly = q[0].y+(q[3].y-q[0].y)*v;
+            float dx = (q[1].x+(q[2].x-q[1].x)*v-lx)/rw;
+            float dy = (q[1].y+(q[2].y-q[1].y)*v-ly)/rw;
+            float *blue = t+(size_t)y*W, *green = blue+plane, *red = green+plane;
+            for (int x = 0; x < rw; x++) {
+                float fx = CLAMPI(lx+(x+.5f)*dx,bx->l,bx->r), fy = CLAMPI(ly+(x+.5f)*dy,bx->t,bx->b);
+                int x0 = (int)fx, x1 = MINI(x0+1,bx->r), y0 = (int)fy, y1 = MINI(y0+1,bx->b);
+                const uint32_t *a = px+(size_t)y0*stride, *b = px+(size_t)y1*stride;
+                put3(sample(a[x0],a[x1],b[x0],b[x1],(int)((fx-x0)*256),(int)((fy-y0)*256)),blue+x,green+x,red+x);
+            }
+            for (int x = rw; x < W; x++) blue[x] = green[x] = red[x] = 0;
+        }
+        return;
+    }
     int *xw = xi + rw;
     resize_map(rw, sw, xi, xw);
     size_t plane = (size_t)W * REC_H;
@@ -714,7 +855,7 @@ static bool read_one(Reading *j, int at, int who)
     Scratch *sc = &j->scratch[who];
     int cw = b->r - b->l, ch = b->b - b->t;
     bool turn = ch * 2 >= cw * 3;
-    float want = (float)REC_H * (turn ? (float)ch / (float)cw : (float)cw / (float)ch);
+    float want = b->length ? (float)REC_H*b->length/b->thickness : (float)REC_H * (turn ? (float)ch / (float)cw : (float)cw / (float)ch);
     int rw = MAXI(1, (int)want + ((float)(int)want < want)), W = MAXI(REC_MIN_W, rw);
     size_t need = (size_t)W * REC_H * 3;
     if (need > sc->tcap) {
@@ -743,6 +884,8 @@ static bool read_one(Reading *j, int at, int who)
     ln->len = sc->chars.n - ln->text;
     ln->row = who;
     ln->rc = (RECT){b->l, b->t, b->r, b->b};
+    ln->direction = b->direction;
+    if (ln->direction != OCR_HORIZONTAL) memcpy(ln->quad,b->quad,sizeof ln->quad);
     G.o.ReleaseValue(res);
     return !j->locate_chars || sc->centers.n == sc->chars.n || fail(L"out of memory");
 }
@@ -848,12 +991,15 @@ static bool arrange(OcrOut *o)
                 if (over * 2 < MINI(bottom - top, b->bottom - b->top))
                     break;
             }
+            bool columns = true;
+            for (int k = i; k < j; k++) columns &= o->line[idx[k]].direction == OCR_VERTICAL;
             for (int k = i; k < j; k++)
-                key[idx[k]] = (float)o->line[idx[k]].rc.left;
+                key[idx[k]] = columns ? -(float)o->line[idx[k]].rc.left : (float)o->line[idx[k]].rc.left;
             sort_by(idx + i, j - i, key);
             for (int k = i; k < j; k++) {
                 sorted[k] = o->line[idx[k]];
                 sorted[k].row = row;
+                if (columns) row++;
             }
             row++;
             i = j;
@@ -947,6 +1093,7 @@ bool ocr_run(const uint32_t *px, int stride, int w, int h, float screen, bool lo
             if (mid < from || mid >= to)
                 continue;
             ln.rc.top += y0, ln.rc.bottom += y0;
+            if (ln.direction) for (int k = 0; k < 4; k++) ln.quad[k].y += y0;
             ln.text = out->chars.n;
             str_addn(&out->chars, part.chars.p + part.line[i].text, ln.len);
             if (locate_chars) str_addn(&out->centers, part.centers.p + part.line[i].text, ln.len);

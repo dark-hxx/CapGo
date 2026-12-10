@@ -94,9 +94,50 @@ static struct {
 
 /* Whether the module is installed decides what the toolbar offers. Looked up when it
  * can have changed, never on the way to a capture. */
-void ocr_refresh(void)
+static bool pp_available, system_available, probe_pending, using_small;
+static void helper_drop(void);
+static DWORD WINAPI probe_thread(void *arg)
 {
-    ocr_there = ocr_installed() || ocr_packed();
+    WCHAR exe[MAX_PATH * 2];
+    bool found = false;
+    if (GetModuleFileNameW(NULL, exe, COUNTOF(exe))) {
+        Str cmd = {0}; str_add_quoted(&cmd, exe); str_add(&cmd, L" --ocr-probe");
+        STARTUPINFOW si = {.cb = sizeof si}; PROCESS_INFORMATION pi;
+        if (cmd.p && CreateProcessW(exe, cmd.p, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+            DWORD status = EXIT_FAIL;
+            if (WaitForSingleObject(pi.hProcess, 15000) == WAIT_OBJECT_0)
+                found = GetExitCodeProcess(pi.hProcess, &status) && status == EXIT_OK;
+            else TerminateProcess(pi.hProcess, EXIT_FAIL);
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        }
+        str_free(&cmd);
+    }
+    PostMessageW((HWND)arg, WM_APP_OCR_AVAILABLE, found, 0);
+    return 0;
+}
+void ocr_refresh(HWND daemon)
+{
+    bool small = ocr_small_selected() && ocr_small_installed();
+    if (small != using_small) {
+        AcquireSRWLockExclusive(&H.lock);
+        helper_drop();
+        ReleaseSRWLockExclusive(&H.lock);
+        using_small = small;
+    }
+    pp_available = ocr_installed() || ocr_packed();
+    ocr_there = pp_available || system_available;
+    if (!pp_available && !probe_pending) {
+        HANDLE th = CreateThread(NULL, 0, probe_thread, daemon, 0, NULL);
+        if (th) { probe_pending = true; CloseHandle(th); }
+    }
+}
+bool ocr_probe_done(bool available)
+{
+    probe_pending = false;
+    system_available = available;
+    bool previous = ocr_there;
+    ocr_there = pp_available || system_available;
+    return previous != ocr_there;
 }
 
 static void helper_drop(void)
@@ -297,10 +338,9 @@ void ocr_follow(void)
     }
 }
 
-static bool module_there(void)
+static bool module_there(bool privacy)
 {
-    ocr_refresh();
-    if (ocr_there)
+    if (privacy ? pp_available : (ocr_there || probe_pending))
         return true;
     settings_open(L"ocr"); /* where it can be downloaded */
     return false;
@@ -322,7 +362,7 @@ static void follow_begin(uint32_t mode)
     }
     if (OV_I32(OV_PHASE) != PH_EDIT || OV_I32(OV_DRAG) != DR_NONE)
         return;
-    if (!module_there()) {
+    if (!module_there(mode == OP_PRIVACY)) {
         ov_cancel();
         return;
     }
@@ -377,7 +417,7 @@ void ocr_copy(void)
 {
     RECT at;
     Pic pic = selection(&at);
-    if (module_there() && job_send(OP_COPY, &pic, &at, NULL))
+    if (module_there(false) && job_send(OP_COPY, &pic, &at, NULL))
         capture_note(END_TEXT, NULL, true);
 }
 
@@ -399,7 +439,7 @@ void ocr_capture(bool copy) { ocr_capture_mode(copy ? 2 : 1); }
 
 bool ocr_capture_mode(int mode)
 {
-    if (!module_there())
+    if (!module_there(mode == 4))
         return false;
     if (ov_active() && OV_I32(OV_PHASE) == PH_EDIT && OV_I32(OV_DRAG) == DR_NONE) {
         ocr_then(mode);
@@ -420,7 +460,7 @@ bool ocr_capture_mode(int mode)
 bool ocr_picture(const uint32_t *px, int w, int h, RECT beside, HWND owner)
 {
     Pic pic = {NULL, {0, 0, 0, 0}, px, w, h};
-    if (!module_there())
+    if (!module_there(false))
         return false;
     H.seen = false;
     H.mode = OP_PANEL;
@@ -1309,7 +1349,8 @@ static DWORD WINAPI read_thread(void *arg)
     const uint32_t *pic = MapViewOfFile(map, FILE_MAP_READ, 0, 0, (SIZE_T)w->w * w->h * 4);
     OcrOut out;
     POINT mid = {(w->at.left + w->at.right) / 2, (w->at.top + w->at.bottom) / 2};
-    r->good = pic && ocr_run(pic, w->w, w->w, w->h, dpi_scale_at(mid), w->op == OP_PRIVACY && !w->whole_line, &out);
+    bool system = w->op != OP_PRIVACY && !ocr_installed() && !ocr_packed();
+    r->good = system ? pic && ocr_system_read(pic, w->w, w->w, w->h, &out) : pic && ocr_run(pic, w->w, w->w, w->h, dpi_scale_at(mid), w->op == OP_PRIVACY && !w->whole_line, &out);
     if (r->good && w->op == OP_PRIVACY) {
         Img im = {.px = (uint32_t *)pic, .w = w->w, .h = w->h};
         r->masks = mem_alloc(sizeof *r->masks);
@@ -1324,7 +1365,7 @@ static DWORD WINAPI read_thread(void *arg)
         }
         ocr_free(&out);
     } else {
-        lstrcpynW(r->why, pic ? ocr_error() : L"", COUNTOF(r->why));
+        lstrcpynW(r->why, system ? T(O_SYSTEM_ERROR) : pic ? ocr_error() : L"", COUNTOF(r->why));
     }
     if (pic)
         UnmapViewOfFile(pic);
@@ -1506,7 +1547,7 @@ static int ocr_file(int argc, WCHAR **argv)
     if (argc < 3 || !image_load(argv[2], &img))
         return EXIT_USAGE;
     Str text = {0};
-    bool good = ocr_run(img.px, img.w, img.w, img.h, 1.0f, false, &out);
+    bool good = (!ocr_installed() && !ocr_packed()) ? ocr_system_read(img.px, img.w, img.w, img.h, &out) : ocr_run(img.px, img.w, img.w, img.h, 1.0f, false, &out);
     if (good && !(argc > 3 && arg_eq(argv[3], L"--tab") && ocr_table(&out, img.px, img.w, img.w, img.h, &text)))
         ocr_text(&out, L' ', &text);
     img_destroy(&img);
@@ -1545,7 +1586,7 @@ int ocr_helper(int argc, WCHAR **argv)
     if (!th)
         return EXIT_FAIL;
     CloseHandle(th);
-    ocr_load(NULL, 0); /* jobs that came meanwhile wait in the queue; a failure is told with the first */
+    if (ocr_installed() || ocr_packed()) ocr_load(NULL, 0); /* jobs that came meanwhile wait in the queue; a failure is told with the first */
     SetTimer(U.hub, TIMER_IDLE, 2000, NULL);
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) {

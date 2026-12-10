@@ -139,7 +139,7 @@ static void services(View *v, int id)
     v->loading = true;
     SendMessageW(ctl(v, TR_SERVICE), CB_RESETCONTENT, 0, 0);
     TrService *s = mem_alloc(sizeof *s);
-    if (s) for (int k = 0; k <= TR_OFFLINE_ID; k++) if (tr_load(k, s)) {
+    if (s) for (int k = 0; k <= TR_INDEX_ID; k++) if (tr_load(k, s)) {
         LRESULT i = SendMessageW(ctl(v, TR_SERVICE), CB_ADDSTRING, 0, (LPARAM)s->name);
         SendMessageW(ctl(v, TR_SERVICE), CB_SETITEMDATA, i, k);
         if (k == id) SendMessageW(ctl(v, TR_SERVICE), CB_SETCURSEL, i, 0);
@@ -152,15 +152,32 @@ static void editor_fill(View *v)
 {
     v->loading = true;
     TrService *s = &v->service;
-    text_set(v, TR_NAME, s->name); text_set(v, TR_TYPE, s->type == TR_GOOGLE ? L"Google" : s->type == TR_OFFLINE ? T(TR_OFFLINE_NAME) : s->type == TR_CHAT ? L"Chat Completions" : L"HTTP JSON");
-    text_set(v, TR_URL, s->url); text_set(v, TR_MODEL, s->model); text_set(v, TR_HEADER, s->header);
+    text_set(v, TR_NAME, s->name); text_set(v, TR_TYPE, tr_provider_name(s->type));
+    text_set(v, TR_URL, s->url); text_set(v, TR_MODEL, s->type >= TR_AZURE ? s->account : s->model); text_set(v, TR_HEADER, s->header);
     text_set(v, TR_KEY, L""); text_set(v, TR_OPTIONS, s->options);
     WCHAR number[16]; wsprintfW(number, L"%d", s->timeout); text_set(v, TR_TIMEOUT, number);
-    SendMessageW(ctl(v, TR_AUTH), CB_SETCURSEL, s->auth, 0);
+    HWND auth = ctl(v, TR_AUTH);
+    SendMessageW(auth, CB_RESETCONTENT, 0, 0);
+    if (s->type >= TR_AZURE && s->type <= TR_BAIDU) {
+        const WCHAR *protocol = s->type == TR_AZURE ? L"Ocp-Apim-Subscription-Key" :
+                                s->type == TR_YOUDAO ? L"SHA-256 (v3)" : L"MD5";
+        SendMessageW(auth, CB_ADDSTRING, 0, (LPARAM)protocol);
+        SendMessageW(auth, CB_SETCURSEL, 0, 0);
+    } else {
+        const WCHAR *methods[] = {T(TR_NO_AUTH), L"Bearer", L"Header API Key"};
+        for (int i = 0; i < COUNTOF(methods); i++) SendMessageW(auth, CB_ADDSTRING, 0, (LPARAM)methods[i]);
+        SendMessageW(auth, CB_SETCURSEL, s->auth, 0);
+    }
     SendMessageW(ctl(v, TR_CLEAR_KEY), BM_SETCHECK, BST_UNCHECKED, 0);
-    bool custom = s->type == TR_CHAT || s->type == TR_HTTP;
+    bool official = s->type >= TR_AZURE && s->type <= TR_BAIDU;
+    bool custom = s->id != TR_INDEX_ID && (official || s->type == TR_CHAT || s->type == TR_HTTP);
+    text_set(v, TR_LABEL + 3, official ? (s->type == TR_AZURE ? T(TR_REGION) : T(TR_APP_ID)) : T(TR_MODEL));
     int fields[] = {TR_NAME, TR_URL, TR_MODEL, TR_AUTH, TR_HEADER, TR_KEY, TR_TIMEOUT, TR_OPTIONS, TR_SAVE, TR_CLEAR_KEY};
     for (int i = 0; i < COUNTOF(fields); i++) EnableWindow(ctl(v, fields[i]), custom);
+    if (official) {
+        const int fixed[] = {TR_URL, TR_AUTH, TR_HEADER, TR_OPTIONS};
+        for (int i = 0; i < COUNTOF(fixed); i++) EnableWindow(ctl(v, fixed[i]), FALSE);
+    }
     EnableWindow(ctl(v, TR_DELETE), custom && s->id > 0);
     EnableWindow(ctl(v, TR_DUPLICATE), custom);
     EnableWindow(ctl(v, TR_DEFAULT), s->id >= 0);
@@ -182,9 +199,9 @@ static void endpoint_status(View *v)
 static bool editor_read(View *v, TrService *s)
 {
     *s = v->service;
-    if (s->type == TR_GOOGLE || s->type == TR_OFFLINE) return true;
+    if (s->type == TR_GOOGLE || s->type == TR_OFFLINE || s->id == TR_INDEX_ID) return true;
 #define FIELD(field, id) read_text(v, id, s->field, COUNTOF(s->field))
-    FIELD(name, TR_NAME); FIELD(url, TR_URL); FIELD(model, TR_MODEL); FIELD(header, TR_HEADER); FIELD(options, TR_OPTIONS);
+    FIELD(name, TR_NAME); FIELD(url, TR_URL); if (s->type >= TR_AZURE) { FIELD(account, TR_MODEL); } else { FIELD(model, TR_MODEL); } FIELD(header, TR_HEADER); FIELD(options, TR_OPTIONS);
 #undef FIELD
     s->auth = (int)SendMessageW(ctl(v, TR_AUTH), CB_GETCURSEL, 0, 0);
     BOOL valid; s->timeout = GetDlgItemInt(v->hwnd, TR_TIMEOUT, &valid, FALSE);
@@ -276,7 +293,18 @@ static void editor_command(View *v, int id)
     if (id == TR_CLEAR_KEY) { cancel(v); text_set(v, TR_STATUS_TEXT, T(TR_READY)); return; }
     if (id == IDCANCEL) { DestroyWindow(v->hwnd); return; }
     if (id == TR_ADD_CHAT || id == TR_ADD_HTTP) {
-        cancel(v); tr_defaults(&v->service, id == TR_ADD_CHAT ? TR_CHAT : TR_HTTP);
+        int type = TR_CHAT;
+        if (id == TR_ADD_HTTP) {
+            HMENU menu = CreatePopupMenu();
+            if (!menu) return;
+            int types[] = {TR_HTTP, TR_AZURE, TR_YOUDAO, TR_BAIDU};
+            for (int i = 0; i < COUNTOF(types); i++) AppendMenuW(menu, MF_STRING, types[i], tr_provider_name(types[i]));
+            RECT at; GetWindowRect(ctl(v, id), &at);
+            type = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.left, at.bottom, 0, v->hwnd, NULL);
+            DestroyMenu(menu);
+            if (!type) return;
+        }
+        cancel(v); tr_defaults(&v->service, type);
         SendMessageW(ctl(v, TR_SERVICE), CB_SETCURSEL, -1, 0); editor_fill(v);
     } else if (id == TR_DUPLICATE) {
         if (!editor_read(v, &v->service)) return;
@@ -412,7 +440,7 @@ static View *create_view(HWND owner, bool editor)
         button(v, TR_OFFLINE_GET, T(TR_OFFLINE_GET));
         button(v, TR_SEND, T(TR_TRANSLATE)); button(v, TR_COPY, T(TR_COPY_RESULT)); EnableWindow(ctl(v, TR_COPY), FALSE);
     } else {
-        button(v, TR_ADD_CHAT, T(TR_ADD_CHAT)); button(v, TR_ADD_HTTP, T(TR_ADD_HTTP)); button(v, TR_DUPLICATE, T(TR_DUPLICATE)); button(v, TR_DELETE, T(TR_DELETE));
+        button(v, TR_ADD_CHAT, T(TR_ADD_CHAT)); button(v, TR_ADD_HTTP, T(TR_ADD_PROVIDER)); button(v, TR_DUPLICATE, T(TR_DUPLICATE)); button(v, TR_DELETE, T(TR_DELETE));
         const int names[] = {S_TR_NAME, S_TR_TYPE, S_TR_URL, S_TR_MODEL, S_TR_AUTH, S_TR_HEADER, S_TR_KEY, S_TR_TIMEOUT};
         const int fields[] = {TR_NAME, TR_TYPE, TR_URL, TR_MODEL, TR_AUTH, TR_HEADER, TR_KEY, TR_TIMEOUT};
         const int limits[] = {95, 0, 2047, 127, 0, 127, 512, 3};
@@ -421,8 +449,6 @@ static View *create_view(HWND owner, bool editor)
             if (fields[i] == TR_AUTH) combo(v, fields[i]); else edit(v, fields[i], false, limits[i]);
         }
         SendMessageW(ctl(v, TR_TYPE), EM_SETREADONLY, TRUE, 0); SendMessageW(ctl(v, TR_KEY), EM_SETPASSWORDCHAR, 0x25cf, 0);
-        const WCHAR *auth[] = {T(TR_NO_AUTH), L"Bearer", L"Header API Key"};
-        for (int i = 0; i < 3; i++) SendMessageW(ctl(v, TR_AUTH), CB_ADDSTRING, 0, (LPARAM)auth[i]);
         control(v, TR_CLEAR_KEY, L"BUTTON", T(TR_CLEAR_KEY), WS_TABSTOP | BS_AUTOCHECKBOX);
         label(v, TR_LABEL + 8, T(TR_OPTIONS_HINT)); edit(v, TR_OPTIONS, true, 8191);
         label(v, TR_LABEL + 9, T(TR_TEST_HINT));

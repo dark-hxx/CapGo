@@ -354,6 +354,82 @@ bool ocr_mend(void)
     return update_installed_copy() && get(RUNTIME_PATH, RUNTIME_BYTES, &never, NULL, NULL) == OCR_GET_OK;
 }
 
+/* Small shares Tiny's runtime. Model bytes are the RapidOCR v3.9.2 ONNX export. */
+static const Part small_models[] = {
+    {L"small\\PP-OCRv6_det_small.onnx", 9929594,
+     {0x09,0x0f,0x04,0xab,0xcd,0x9d,0x9a,0x74,0x98,0xbc,0x4e,0xbf,0x67,0x7e,0x4c,0xb9,
+      0xbd,0xce,0x1f,0xe4,0x19,0x7d,0xdb,0x7e,0x52,0x9f,0x1e,0xf4,0x4e,0x1f,0xf9,0x4f}},
+    {L"small\\PP-OCRv6_rec_small.onnx", 21234383,
+     {0x6f,0x32,0x72,0x46,0xb5,0x03,0x88,0xf3,0xc1,0x76,0xae,0x30,0x4b,0xd9,0x57,0x67,
+      0xea,0x6d,0xc0,0xc9,0xae,0x92,0x15,0x3e,0xf8,0xcb,0xe2,0x10,0xb3,0xc1,0x48,0x84}}
+};
+
+bool ocr_small_verified(void)
+{
+    WCHAR path[MAX_PATH * 2];
+    for (int i = 0; i < COUNTOF(small_models); i++) {
+        const Part *part = small_models+i;
+        if (!part_path(part->name, L"", path, COUNTOF(path)) ||
+            !module_verify_file(path, part->size, part->sha)) return false;
+    }
+    return true;
+}
+
+int ocr_small_get(volatile LONG *cancel, void (*progress)(int, void *), void *ctx)
+{
+    if (!ocr_installed()) {
+        int base = ocr_packed() ? (ocr_unpack() ? OCR_GET_OK : OCR_GET_CHECK) : ocr_get(cancel, progress, ctx);
+        if (base != OCR_GET_OK) return base;
+    }
+    WCHAR dir[MAX_PATH * 2], temp[32];
+    if (!part_path(L"small", L"", dir, COUNTOF(dir)) ||
+        (!CreateDirectoryW(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)) return OCR_GET_WRITE;
+    wsprintfW(temp, L".%u.part", GetCurrentProcessId());
+    static const char notice[] =
+        "PP-OCRv6 Small detection and recognition: PaddlePaddle Authors (Apache-2.0).\r\n"
+        "ONNX conversion: RapidOCR Authors. See ../LICENSE-PaddleOCR.txt.\r\n"
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/files?Revision=v3.9.2\r\n";
+    if (!file_write(L"small\\NOTICE.txt", (const BYTE *)notice, sizeof notice - 1, temp)) return OCR_GET_WRITE;
+    if (ocr_small_verified()) return *cancel ? OCR_GET_CANCEL : OCR_GET_OK;
+    BYTE *data[COUNTOF(small_models)] = {0};
+    int result = OCR_GET_OK;
+    for (int i = 0; i < COUNTOF(small_models); i++) {
+        if (*cancel) break;
+        const Part *model = small_models+i;
+        WCHAR path[160];
+        wsprintfW(path, L"/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/%s/%s",
+                  i ? L"rec" : L"det", model->name + 6);
+        Fetch f = {mem_alloc(model->size), 0, model->size, cancel, progress, ctx, -1};
+        data[i] = f.buf;
+        if (!f.buf) { result = OCR_GET_WRITE; break; }
+        DWORD status = 0; BYTE hash[32];
+        result = OCR_GET_NET;
+        if (http_fetch(L"www.modelscope.cn", path, NULL, &status, fetch_sink, &f) && status == 200 && f.have == f.total) {
+            module_sha256(f.buf, f.have, hash);
+            result = memcmp(hash, model->sha, sizeof hash) ? OCR_GET_CHECK : OCR_GET_OK;
+        }
+        if (result != OCR_GET_OK) break;
+    }
+    if (*cancel) result = OCR_GET_CANCEL;
+    for (int i = 0; i < COUNTOF(small_models); i++) {
+        if (result == OCR_GET_OK && !file_write(small_models[i].name,data[i],small_models[i].size,temp))
+            result = OCR_GET_WRITE;
+        mem_free(data[i]);
+    }
+    return result;
+}
+bool ocr_small_remove(void)
+{
+    WCHAR path[MAX_PATH * 2];
+    for (int i = 0; i < COUNTOF(small_models); i++) {
+        if (!part_path(small_models[i].name, L"", path, COUNTOF(path))) return false;
+        if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return false;
+    }
+    if (part_path(L"small\\NOTICE.txt", L"", path, COUNTOF(path))) DeleteFileW(path);
+    if (part_path(L"small", L"", path, COUNTOF(path))) RemoveDirectoryW(path);
+    return true;
+}
+
 /* ---- removed ---- */
 
 bool ocr_remove(void)
@@ -367,6 +443,7 @@ bool ocr_remove(void)
         if (part_path(kParts[i].name, L".part", path, COUNTOF(path)))
             DeleteFileW(path);
     }
+    if (!ocr_small_remove()) return false;
     if (part_path(PARA_MODEL_NAME, L"", path, COUNTOF(path)))
         DeleteFileW(path);
     for (int i = 0; i < COUNTOF(kNotes); i++)
@@ -381,5 +458,6 @@ int ocr_size_mb(void)
     uint64_t sum = 0;
     for (int i = 0; i < COUNTOF(kParts); i++)
         sum += kParts[i].size;
+    if (ocr_small_installed()) for (int i = 0; i < COUNTOF(small_models); i++) sum += small_models[i].size;
     return (int)((sum + 512 * 1024) >> 20);
 }

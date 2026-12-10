@@ -1167,6 +1167,11 @@ X(OCR_MISSING,
   "文字認識モジュールがインストールされていません", "텍스트 인식 모듈이 설치되지 않았습니다",
   "Le module de reconnaissance de texte n'est pas installé", "Das Texterkennungsmodul ist nicht installiert",
   "El módulo de reconocimiento de texto no está instalado")
+X(O_SMALL_INSTALL, "下载 Small 模型", "下載 Small 模型", "Download Small", "Small をダウンロード", "Small 다운로드", "Télécharger Small", "Small herunterladen", "Descargar Small")
+X(O_SMALL_USE, "使用 Small", "使用 Small", "Use Small", "Small を使用", "Small 사용", "Utiliser Small", "Small verwenden", "Usar Small")
+X(O_TINY_USE, "切换到 Tiny", "切換到 Tiny", "Switch to Tiny", "Tiny に切り替え", "Tiny로 전환", "Passer à Tiny", "Zu Tiny wechseln", "Cambiar a Tiny")
+X(O_SMALL_REMOVE, "移除 Small", "移除 Small", "Remove Small", "Small を削除", "Small 제거", "Supprimer Small", "Small entfernen", "Eliminar Small")
+X(O_SYSTEM_ERROR, "Windows OCR 不可用，请安装系统 OCR 语言包或 CapGo OCR 模块。", "Windows OCR 無法使用，請安裝系統 OCR 語言套件或 CapGo OCR 模組。", "Install a Windows OCR language or the CapGo OCR module.", "Windows OCR 言語または CapGo OCR モジュールをインストールしてください。", "Windows OCR 언어 또는 CapGo OCR 모듈을 설치하세요.", "Installez une langue OCR Windows ou le module OCR CapGo.", "Windows-OCR-Sprache oder CapGo-OCR-Modul installieren.", "Instala un idioma OCR de Windows o el módulo OCR de CapGo.")
 X(OCR_FAILED, "识别失败", "辨識失敗", "Text recognition failed", "文字認識に失敗しました", "텍스트 인식 실패",
   "Échec de la reconnaissance", "Texterkennung fehlgeschlagen", "Error al reconocer el texto")
 X(OCR_COPY, "复制", "複製", "Copy", "コピー", "복사", "Copier", "Kopieren", "Copiar")
@@ -1214,14 +1219,14 @@ X(O_WRITE_FAILED, "无法写入程序所在的文件夹。", "無法寫入程式
   "프로그램 폴더에 쓸 수 없습니다.", "Impossible d'écrire dans le dossier du programme.",
   "In den Programmordner kann nicht geschrieben werden.", "No se puede escribir en la carpeta del programa.")
 X(O_HINT,
-  "可选模块，下载约 12 MB，装好后占 23 MB。用来识别截图里的文字和表格，全部在本机完成，不联网。\n模型是 PaddleOCR PP-OCRv6，运行库是 ONNX Runtime，从上游项目的 GitHub 发布页下载，附带它们的许可证。",
-  "選用模組，下載約 12 MB，安裝後佔 23 MB。用來辨識截圖裡的文字和表格，全部在本機完成，不連網。\n模型是 PaddleOCR PP-OCRv6，執行庫是 ONNX Runtime，從上游專案的 GitHub 發布頁下載，附帶它們的授權條款。",
-  "Optional: a 12 MB download, 23 MB installed. It reads the text and tables in a capture, entirely on this computer.\nModels: PaddleOCR PP-OCRv6. Runtime: ONNX Runtime. Downloaded from the upstream project's releases on GitHub, with their licenses.",
-  "オプション: ダウンロード約 12 MB、導入後 23 MB。キャプチャ内の文字と表を、このパソコンだけで読み取ります。\nモデルは PaddleOCR PP-OCRv6、ランタイムは ONNX Runtime。上流プロジェクトの GitHub リリースから、ライセンスとともに取得します。",
-  "선택 모듈: 다운로드 약 12 MB, 설치 후 23 MB. 캡처의 글자와 표를 이 컴퓨터에서만 읽습니다.\n모델은 PaddleOCR PP-OCRv6, 런타임은 ONNX Runtime이며 원본 프로젝트의 GitHub 릴리스에서 라이선스와 함께 받습니다.",
-  "Facultatif : 12 Mo à télécharger, 23 Mo installés. Lit le texte et les tableaux d'une capture, entièrement sur cet ordinateur.\nModèles : PaddleOCR PP-OCRv6. Moteur : ONNX Runtime. Source : les publications GitHub du projet d'origine, avec leurs licences.",
-  "Optional: 12 MB Download, 23 MB installiert. Liest Text und Tabellen einer Aufnahme, vollständig auf diesem Computer.\nModelle: PaddleOCR PP-OCRv6. Laufzeit: ONNX Runtime. Geladen aus den GitHub-Releases des Ursprungsprojekts, samt Lizenzen.",
-  "Opcional: 12 MB de descarga, 23 MB instalado. Lee el texto y las tablas de una captura, todo en este equipo.\nModelos: PaddleOCR PP-OCRv6. Motor: ONNX Runtime. Se descargan de las publicaciones de GitHub del proyecto original, con sus licencias.")
+  "普通识字可使用本机 Windows OCR 语言包。PP-OCRv6 Tiny 是默认模型，支持隐私遮挡；Small 另下载约 30 MiB，增加日文假名识别。两者共用 ONNX Runtime。",
+  "一般辨識可使用本機 Windows OCR 語言套件。預設 PP-OCRv6 Tiny 支援隱私遮擋；Small 另需下載約 30 MiB，可辨識日文假名。兩者共用 ONNX Runtime。",
+  "Windows OCR can use an installed language. PP-OCRv6 Tiny is the default model and supports privacy masking. Small adds Japanese kana (about 30 MiB). Both share ONNX Runtime.",
+  "通常の認識には Windows OCR の言語パックを使用できます。既定の Tiny はプライバシーマスクに対応します。Small は日本語の仮名に対応し、追加で約 30 MiB 必要です。どちらも ONNX Runtime を使用します。",
+  "일반 인식에는 Windows OCR 언어 팩을 사용할 수 있습니다. 기본 Tiny는 개인정보 가림을 지원합니다. Small은 일본어 가나를 지원하며 약 30 MiB를 추가로 받습니다. 두 모델은 ONNX Runtime을 공유합니다.",
+  "Windows OCR utilise les langues installées. Tiny, le modèle par défaut, permet le masquage des données privées. Small ajoute les kanas japonais (environ 30 Mio). Les deux utilisent ONNX Runtime.",
+  "Windows-OCR verwendet installierte Sprachpakete. Tiny ist das Standardmodell und unterstützt das Verpixeln sensibler Daten. Small erkennt zusätzlich japanische Kana (etwa 30 MiB). Beide verwenden ONNX Runtime.",
+  "Windows OCR usa los idiomas instalados. Tiny es el modelo predeterminado y permite ocultar datos privados. Small añade kana japonés (unos 30 MiB). Ambos usan ONNX Runtime.")
 
 /* ---- the save dialog (image.S); | stands for the separator between filter parts ---- */
 X(SAVE_FILTER,
@@ -1357,7 +1362,7 @@ X(TR_OFFLINE_INSTALLED, "离线包已就绪，可以开始翻译。", "離線包
 X(TR_CLIPBOARD, "翻译剪贴板", "翻譯剪貼簿", "Translate clipboard", "クリップボードを翻訳", "클립보드 번역", "Traduire le presse-papiers", "Zwischenablage übersetzen", "Traducir portapapeles")
 X(TR_CAPTURE, "截图翻译", "截圖翻譯", "Translate screen region", "範囲を翻訳", "화면 영역 번역", "Traduire une zone", "Bildschirmbereich übersetzen", "Traducir región de pantalla")
 X(TR_CLIP_EMPTY, "无法读取剪贴板文字，或剪贴板中没有文字。", "無法讀取剪貼簿文字，或剪貼簿中沒有文字。", "Clipboard text is empty or unavailable.", "クリップボードにテキストがないか、読み取れません。", "클립보드 텍스트가 없거나 읽을 수 없습니다.", "Le texte du presse-papiers est vide ou inaccessible.", "Zwischenablage enthält keinen lesbaren Text.", "El texto del portapapeles está vacío o no disponible.")
-X(TR_INPUT_ERROR, "无法读取输入：标准输入须为 UTF-8；图片须可读取且已安装 OCR。输入不能含空字符或超过 16000 字。", "無法讀取輸入：標準輸入須為 UTF-8；圖片須可讀取且已安裝 OCR。輸入不得含空字元或超過 16000 字。", "Cannot read input: stdin must be UTF-8; images require OCR. No embedded NUL; maximum 16000 characters.", "入力を読み取れません。標準入力は UTF-8、画像には OCR が必要です。NUL 不可、最大16000文字。", "입력을 읽을 수 없습니다. 표준 입력은 UTF-8, 이미지는 OCR이 필요합니다. NUL 금지, 최대 16000자.", "Lecture impossible : entrée UTF-8, OCR requis pour les images. Aucun NUL, 16000 caractères maximum.", "Eingabe nicht lesbar: UTF-8 für stdin, OCR für Bilder. Kein NUL, höchstens 16000 Zeichen.", "No se puede leer: entrada UTF-8; las imágenes requieren OCR. Sin NUL, máximo 16000 caracteres.")
+X(TR_INPUT_ERROR, "无法读取输入：标准输入须为 UTF-8；图片须可读取且有可用 OCR。输入不能含空字符或超过 16000 字。", "無法讀取輸入：標準輸入須為 UTF-8；圖片須可讀取且有可用 OCR。輸入不得含空字元或超過 16000 字。", "Cannot read input: stdin must be UTF-8; images require OCR. No embedded NUL; maximum 16000 characters.", "入力を読み取れません。標準入力は UTF-8、画像には OCR が必要です。NUL 不可、最大16000文字。", "입력을 읽을 수 없습니다. 표준 입력은 UTF-8, 이미지는 OCR이 필요합니다. NUL 금지, 최대 16000자.", "Lecture impossible : entrée UTF-8, OCR requis pour les images. Aucun NUL, 16000 caractères maximum.", "Eingabe nicht lesbar: UTF-8 für stdin, OCR für Bilder. Kein NUL, höchstens 16000 Zeichen.", "No se puede leer: entrada UTF-8; las imágenes requieren OCR. Sin NUL, máximo 16000 caracteres.")
 X(TR_USAGE,
   "翻译用法（Ctrl+C 取消；--capture 仅启动截图界面）：\n  CapGo translate [--window | --capture] [--json]\n  CapGo translate --text \"Hello\" [--from auto] [--to zh-CN] [--service 0] [--json]\n  CapGo translate --clipboard [--to zh-CN] [--service 0] [--json]\n  CapGo translate (--stdin | --image file.png) [--from auto] [--to zh-CN] [--service 0] [--json]\n  CapGo translate --list [--json]\n  CapGo translate --install-offline --from en --to zh-CN [--json]\n  CapGo translate --text \"Hello\" --service offline --from en --to zh-CN [--json]\n",
   "翻譯用法（Ctrl+C 取消；--capture 僅啟動截圖介面）：\n  CapGo translate [--window | --capture] [--json]\n  CapGo translate --text \"Hello\" [--from auto] [--to zh-CN] [--service 0] [--json]\n  CapGo translate --clipboard [--to zh-CN] [--service 0] [--json]\n  CapGo translate (--stdin | --image file.png) [--from auto] [--to zh-CN] [--service 0] [--json]\n  CapGo translate --list [--json]\n  CapGo translate --install-offline --from en --to zh-CN [--json]\n  CapGo translate --text \"Hello\" --service offline --from en --to zh-CN [--json]\n",
@@ -1369,6 +1374,11 @@ X(TR_USAGE,
   "Traducción (Ctrl+C cancela; --capture abre la captura):\n  CapGo translate [--window | --capture] [--json]\n  CapGo translate --text \"Hello\" [--from auto] [--to zh-CN] [--service 0] [--json]\n  CapGo translate --clipboard [--to zh-CN] [--service 0] [--json]\n  CapGo translate (--stdin | --image file.png) [--from auto] [--to zh-CN] [--service 0] [--json]\n  CapGo translate --list [--json]\n  CapGo translate --install-offline --from en --to zh-CN [--json]\n  CapGo translate --text \"Hello\" --service offline --from en --to zh-CN [--json]\n")
 
 X(TR_TRANSLATE, "翻译", "翻譯", "Translate", "翻訳", "번역", "Traduire", "Übersetzen", "Traducir")
+X(TR_REGION, "资源区域（按需填写）", "資源區域（視需要填寫）", "Resource region (if required)", "リソース地域（必要時）", "리소스 지역(필요시)", "Région (si requise)", "Region (falls erforderlich)", "Región (si se requiere)")
+X(TR_APP_ID, "应用 ID", "應用程式 ID", "Application ID", "アプリ ID", "앱 ID", "ID d’application", "Anwendungs-ID", "ID de aplicación")
+X(TR_YOUDAO_NAME, "有道智云", "有道智雲", "Youdao", "Youdao", "Youdao", "Youdao", "Youdao", "Youdao")
+X(TR_BAIDU_NAME, "百度翻译", "百度翻譯", "Baidu Translate", "Baidu 翻訳", "Baidu 번역", "Baidu Traduction", "Baidu Übersetzer", "Baidu Traductor")
+X(TR_ADD_PROVIDER, "添加服务…", "新增服務…", "Add service…", "サービスを追加…", "서비스 추가…", "Ajouter un service…", "Dienst hinzufügen…", "Añadir servicio…")
 X(TR_SERVICES_LABEL, "翻译服务", "翻譯服務", "Translation services", "翻訳サービス", "번역 서비스", "Services de traduction", "Übersetzungsdienste", "Servicios de traducción")
 X(TR_SERVICE_NOTICE, "执行翻译时，原文会发送至所选服务。", "執行翻譯時，原文會傳送至所選服務。", "Text is sent to the selected service only when you translate.", "翻訳を実行すると選択したサービスに原文を送信します。", "번역할 때만 선택한 서비스에 원문을 보냅니다.", "Le texte est envoyé au service choisi lorsque vous lancez la traduction.", "Text wird erst beim Übersetzen an den gewählten Dienst gesendet.", "El texto se envía al servicio elegido al iniciar la traducción.")
 X(TR_ORIGINAL, "原文", "原文", "Original", "原文", "원문", "Original", "Original", "Original")

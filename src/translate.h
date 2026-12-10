@@ -1,15 +1,17 @@
 /* Translation runs in GUI helpers or the CLI, never on the daemon's message loop. */
 #pragma once
 #include "common.h"
-enum { TR_GOOGLE, TR_CHAT, TR_HTTP, TR_OFFLINE };
+enum { TR_GOOGLE, TR_CHAT, TR_HTTP, TR_OFFLINE, TR_AZURE, TR_YOUDAO, TR_BAIDU };
 enum { TR_AUTH_NONE, TR_AUTH_BEARER, TR_AUTH_HEADER };
 enum { TR_OK, TR_CANCEL, TR_NETWORK, TR_STATUS, TR_JSON, TR_CONFIG, TR_EMPTY, TR_LIMIT, TR_SECRET, TR_LAYOUT, TR_OFFLINE_MISSING, TR_OFFLINE_LANGUAGE, TR_OFFLINE_FAILED, TR_OFFLINE_INSTALL, TR_PARAGRAPH };
 #define TR_SERVICES 16
 #define TR_OFFLINE_ID (TR_SERVICES + 1)
+#define TR_INDEX_ID (TR_OFFLINE_ID + 1)
 #define TR_TEXT_LIMIT 16000
 #define TRANSLATE_CLASS L"CapGo.translate"
 typedef struct {
     int id, type, auth, timeout;
+    WCHAR account[128]; /* Azure region, or provider application ID */
     WCHAR name[96], url[2048], model[128], header[128];
     WCHAR options[8192]; /* JSON: prompt, body, result, error, headers, languages */
     WCHAR secret[8192]; /* DPAPI ciphertext encoded in hex, never plaintext */
@@ -17,6 +19,11 @@ typedef struct {
 typedef struct { int code; DWORD status, error; Str text; double ms; } TrResult;
 void tr_run(const TrService *service, const WCHAR *text, const WCHAR *source, const WCHAR *target,
             HANDLE cancel, TrResult *result);
+void tr_encode_url(Str *out, const WCHAR *text);
+const WCHAR *tr_provider_url(int type);
+const WCHAR *tr_provider_name(int type);
+void tr_picture_batch(const TrService *service, const WCHAR **texts, int count, const WCHAR *source,
+                      const WCHAR *target, HANDLE cancel, TrResult *results);
 bool tr_validate(const TrService *s);
 void tr_endpoint(const TrService *s, Str *url); /* effective endpoint, without text or credentials */
 const WCHAR *tr_error(int code);
