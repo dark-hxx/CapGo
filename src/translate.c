@@ -64,17 +64,26 @@ static bool member_string(const Json *j, const WCHAR *path, Str *s)
 {
     return json_string(j, json_pointer(j, path), s);
 }
+const WCHAR *tr_official_invalid_field(const TrService *s)
+{
+    if (!*s->name) return T(TR_NAME);
+    if (lstrcmpW(s->url, tr_provider_url(s->type))) return T(TR_URL);
+    if (s->timeout < 1 || s->timeout > 300) return T(TR_TIMEOUT);
+    const WCHAR *account = s->type == TR_AZURE ? T(TR_REGION) :
+                           s->type == TR_YOUDAO ? T(TR_YOUDAO_APP_ID) : T(TR_BAIDU_APPID);
+    if (s->type != TR_AZURE && !*s->account) return account;
+    for (const WCHAR *p = s->account; *p; ++p)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-'))
+            return account;
+    return NULL;
+}
+
 bool tr_validate(const TrService *s)
 {
     if (s->type == TR_OFFLINE) return s->id == TR_OFFLINE_ID;
     if (s->type == TR_GOOGLE) return s->id == 0;
-    if (s->type >= TR_AZURE && s->type <= TR_BAIDU) {
-        if (!*s->name || lstrcmpW(s->url, tr_provider_url(s->type)) || s->timeout < 1 || s->timeout > 300) return false;
-        if (s->type != TR_AZURE && !*s->account) return false;
-        for (const WCHAR *p = s->account; *p; p++)
-            if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-')) return false;
-        return true;
-    }
+    if (s->type >= TR_AZURE && s->type <= TR_BAIDU)
+        return tr_official_invalid_field(s) == NULL;
     if (!*s->name || !*s->url || s->type < TR_CHAT || s->type > TR_HTTP || s->auth < 0 || s->auth > TR_AUTH_HEADER ||
         s->timeout < 1 || s->timeout > 300 || (s->auth == TR_AUTH_HEADER && !safe_header(s->header)) ||
         (s->type == TR_CHAT && !*s->model) || !http_url_allowed(s->url)) return false;

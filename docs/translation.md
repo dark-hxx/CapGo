@@ -29,7 +29,7 @@ Google 和 B 站 Index-Translate-2B 是内置免密钥服务，需要网络能�
 
 ### 微软、有道和百度
 
-在“添加服务…”中选择服务，输入显示名称和凭据，点击“保存服务”。Azure Translator 使用订阅密钥，区域资源另填订阅所属区域。百度通用翻译和有道智云文本翻译均填写应用 ID 和应用密钥，由 CapGo 在本地为每次请求签名。这三种服务计入 16 个自定义服务名额，配额和收费取决于用户自己的账号。[Azure 文档](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/how-to/use-rest-api) · [有道文档](https://ai.youdao.com/DOCSIRMA/html/trans/api/wbfy/index.html) · [百度文档](https://api.fanyi.baidu.com/doc/21)
+直接从服务列表选中内置服务，填入自己的凭据，点击“保存服务”。如需为同一平台配置另一个账号，可使用“添加服务…”另建配置。Azure Translator 使用订阅密钥，区域资源另填订阅所属区域。有道智云的应用 ID（appKey）和应用密钥是两个不同的值，两栏都要填写；百度通用翻译需要填写 APPID 和密钥，由 CapGo 在本地为每次请求签名。三个内置服务均有固定 ID，另建的账号配置占用自定义服务名额，配额和收费取决于用户自己的账号。[Azure 文档](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/how-to/use-rest-api) · [有道文档](https://ai.youdao.com/DOCSIRMA/html/trans/api/wbfy/index.html) · [百度文档](https://api.fanyi.baidu.com/doc/21)
 
 ### OpenAI 兼容 Chat Completions
 
@@ -123,7 +123,7 @@ $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 ```
 
 - `--text`、`--clipboard`、`--stdin`、`--image` 必须四选一；`--stdin` 读取到管道/文件结束，等待上游输入时也可取消。支持 UTF-8 BOM，拒绝无效 UTF-8、嵌入 NUL 和超过 16000 个 UTF-16 代码单元的输入；Google 仍有 4000 的独立限制。图片内容只发送给本地 OCR；在线服务仅收到识别文字。CLI `--image` 返回文本，生成/导出译图请使用 GUI 的截图翻译或 OCR 图片翻译。
-- `--service` 为 `--list` 返回的数字 ID；0 是 Google，1–16 是自定义服务，17 是离线翻译（也可写 `--service offline`），18 是 B 站 Index。查询只返回 ID、名称和默认标记。省略服务/语言时读取已保存的默认选择；临时参数不会修改配置。
+- `--service` 为 `--list` 返回的数字 ID；0 是 Google，1–16 是自定义服务，17 是离线翻译（也可写 `--service offline`），18 是 B 站 Index，19 是有道翻译，20 是百度翻译，21 是微软翻译（Azure）。查询只返回 ID、名称和默认标记。省略服务/语言时读取已保存的默认选择；临时参数不会修改配置。
 - 数据命令无需启动常驻进程，同步等待结果。`--window`、`--capture` 通过常驻进程启动 GUI 后立即返回，`--json` 返回 `ok` 和 `mode`，不会返回异步译文；GUI 模式不能混用数据输入或语言/服务参数。
 - 纯文本成功输出仅含译文及末尾换行；失败信息写入 stderr。`--json` 成功或失败都只向 stdout 输出一条 JSON，重定向为 UTF-8。
 - Ctrl+C 或 Ctrl+Break 取消标准输入等待、OCR 或网络请求；图片 OCR 最长等待 120 秒，网络请求按所选服务的超时设置。失败后不自动切换服务，可修改参数重新执行。

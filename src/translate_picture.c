@@ -695,7 +695,7 @@ static void card_click(int k)
         HMENU m = CreatePopupMenu();
         TrService *s = mem_alloc(sizeof *s);
         if (s)
-            for (int id = 0; id <= TR_INDEX_ID; id++)
+            for (int id = 0; id <= TR_LAST_ID; id++)
                 if (tr_load(id, s))
                     AppendMenuW(m, MF_STRING | (id == C.service_id ? MF_CHECKED : 0), (UINT_PTR)id + 2, s->name);
         mem_free(s);

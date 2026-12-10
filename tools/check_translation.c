@@ -113,13 +113,15 @@ static int protocol(HANDLE cancel)
     if (!s) return 1;
     const WCHAR *texts[] = {L"First",L"Second"};
     TrResult r[2] = {0};
-    tr_defaults(s,TR_AZURE); lstrcpyW(s->account,L"eastus");
+    if (!tr_load(TR_MICROSOFT_ID,s) || s->type != TR_AZURE) return 2;
+    lstrcpyW(s->account,L"eastus");
     if (!tr_set_secret(s,clipboard_guard)) return 2;
     tr_picture_batch(s,texts,2,L"auto",L"zh-CN",cancel,r);
     if (!seen_azure || calls != 1 || r[0].code || r[1].code || lstrcmpW(r[0].text.p,L"甲") || lstrcmpW(r[1].text.p,L"乙")) return 3;
     str_free(&r[0].text); str_free(&r[1].text);
     for (int i = TR_YOUDAO; i <= TR_BAIDU; i++) {
-        tr_defaults(s,i); lstrcpyW(s->account,L"app123");
+        if (!tr_load(i == TR_YOUDAO ? TR_YOUDAO_ID : TR_BAIDU_ID,s) || s->type != i) return 4;
+        lstrcpyW(s->account,L"app123");
         tr_set_secret(s,clipboard_guard);
         tr_run(s,L"🐱123456789abcdefghijklmno",L"auto",L"zh-CN",cancel,r);
         if (r->code || lstrcmpW(r->text.p,i == TR_YOUDAO ? L"甲" : L"甲\r\n乙")) return 4;

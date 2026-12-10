@@ -92,7 +92,7 @@ static struct {
     int tr_default_id, tr_list_count, tr_list_sel, tr_list_hover, tr_list_hover_part;
     unsigned tr_test_gen;
     HANDLE tr_test_cancel;
-    TrListItem tr_items[TR_SERVICES + 4];
+    TrListItem tr_items[TR_LAST_ID + 2];
     TrService tr_cur;
     WCHAR tr_source[32], tr_target[32];
     WCHAR tr_endpoint_preview[512], tr_status[256];
@@ -3733,7 +3733,7 @@ static void tr_reload_list(int prefer_id, bool keep_draft)
     S.tr_list_sel = 0;
     TrService *tmp = mem_alloc(sizeof *tmp);
     if (tmp) {
-        const int builtins[] = {0, TR_INDEX_ID, TR_OFFLINE_ID};
+        const int builtins[] = {0, TR_INDEX_ID, TR_YOUDAO_ID, TR_BAIDU_ID, TR_MICROSOFT_ID, TR_OFFLINE_ID};
         for (int b = 0; b < COUNTOF(builtins); b++) {
             if (tr_load(builtins[b], tmp) && S.tr_list_count < COUNTOF(S.tr_items)) {
                 TrListItem *it = &S.tr_items[S.tr_list_count++];
@@ -3913,7 +3913,16 @@ static bool tr_read_form(HWND page, TrService *s)
     BOOL valid = TRUE;
     if (GetDlgItem(page, TR_TIMEOUT))
         s->timeout = (int)GetDlgItemInt(page, TR_TIMEOUT, &valid, FALSE);
-    if (!valid || !tr_validate(s)) {
+    if (s->type >= TR_AZURE && s->type <= TR_BAIDU) {
+        const WCHAR *field = valid ? tr_official_invalid_field(s) : T(TR_TIMEOUT);
+        if (field) {
+            Str message = {0};
+            str_addf(&message, T(TR_CHECK_FIELD), field);
+            tr_test_feedback(page, message.p ? message.p : field);
+            str_free(&message);
+            return false;
+        }
+    } else if (!valid || !tr_validate(s)) {
         tr_test_feedback(page, T(TR_CONFIG_ERROR));
         return false;
     }
@@ -4239,7 +4248,7 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
         return true;
     }
     case TR_DELETE:
-        if (!S.tr_is_draft && S.tr_cur.id > 0) {
+        if (!S.tr_is_draft && S.tr_cur.id > 0 && S.tr_cur.id <= TR_SERVICES) {
             if (pref_alert(T(TR_DELETE_CONFIRM), true) != IDOK)
                 return true;
             if (tr_delete(S.tr_cur.id)) {
@@ -4352,8 +4361,16 @@ static void draw_tr_list(HWND h, HDC dc)
         COLORREF wbg = style.high ? row_bg : tone(row_bg, sel ? style.accent : style.ink, style.dark ? (sel ? 36 : 16) : (sel ? 22 : 7));
         px_round((float)wx, (float)wy, (float)(wx + well), (float)(wy + well), (float)dip(h, 7), wbg);
         int isz = dip(h, 16), ix = wx + (well - isz) / 2;
-        int icon = it->type == TR_GOOGLE ? IC_TRANSLATE : it->type == TR_OFFLINE ? IC_SAVE
-                 : it->type == TR_CHAT   ? IC_AGENT     : IC_SLIDERS;
+        int icon;
+        switch (it->type) {
+        case TR_GOOGLE:  icon = IC_TR_GOOGLE; break;
+        case TR_CHAT:    icon = it->id == TR_INDEX_ID ? IC_TR_BILIBILI : IC_AGENT; break;
+        case TR_OFFLINE: icon = IC_TR_BERGAMOT; break;
+        case TR_YOUDAO:  icon = IC_TR_YOUDAO; break;
+        case TR_BAIDU:   icon = IC_TR_BAIDU; break;
+        case TR_AZURE:   icon = IC_TR_MICROSOFT; break;
+        default:         icon = IC_SLIDERS; break;
+        }
         pref_icon((RECT){ix, row.top, ix + isz, row.bottom}, icon,
                   sel ? (style.high ? style.on_accent : style.sel_accent) : style.ink);
 

@@ -116,7 +116,7 @@ static void services(View *v, int id)
     v->loading = true;
     SendMessageW(ctl(v, TR_SERVICE), CB_RESETCONTENT, 0, 0);
     TrService *s = mem_alloc(sizeof *s);
-    if (s) for (int k = 0; k <= TR_INDEX_ID; k++) if (tr_load(k, s)) {
+    if (s) for (int k = 0; k <= TR_LAST_ID; k++) if (tr_load(k, s)) {
         LRESULT i = SendMessageW(ctl(v, TR_SERVICE), CB_ADDSTRING, 0, (LPARAM)s->name);
         SendMessageW(ctl(v, TR_SERVICE), CB_SETITEMDATA, i, k);
         if (k == id) SendMessageW(ctl(v, TR_SERVICE), CB_SETCURSEL, i, 0);

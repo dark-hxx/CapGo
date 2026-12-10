@@ -67,6 +67,16 @@ void tr_defaults(TrService *s, int type)
         lstrcpyW(s->options, L"{\r\n  \"body\": {\"q\": \"${text}\", \"source\": \"${source}\", \"target\": \"${target}\", \"format\": \"text\"},\r\n  \"result\": \"/translatedText\",\r\n  \"error\": \"/error\",\r\n  \"headers\": {},\r\n  \"languages\": {\"zh-CN\": \"zh\", \"zh-TW\": \"zt\"}\r\n}");
     }
 }
+static int preset_type(int id)
+{
+    switch (id) {
+    case TR_YOUDAO_ID: return TR_YOUDAO;
+    case TR_BAIDU_ID: return TR_BAIDU;
+    case TR_MICROSOFT_ID: return TR_AZURE;
+    default: return -1;
+    }
+}
+
 bool tr_load(int id, TrService *s)
 {
     if (id == TR_INDEX_ID) {
@@ -80,8 +90,20 @@ bool tr_load(int id, TrService *s)
     }
     if (id == TR_OFFLINE_ID) { tr_defaults(s, TR_OFFLINE); return true; }
     if (!id) { tr_defaults(s, TR_GOOGLE); return true; }
-    if (id < 1 || id > TR_SERVICES) return false;
+    int type = preset_type(id);
+    if (id < 1 || (id > TR_SERVICES && type < 0)) return false;
     WCHAR path[MAX_PATH], group[32]; config_file(path); section(id, group);
+    if (type >= 0) {
+        tr_defaults(s, type);
+        s->id = id;
+        if (id == TR_YOUDAO_ID) lstrcpyW(s->name, T(TR_YOUDAO_BUILTIN));
+        if (id == TR_MICROSOFT_ID) lstrcpyW(s->name, T(TR_MICROSOFT_BUILTIN));
+        get_string(path, group, L"name", s->name, COUNTOF(s->name));
+        get_string(path, group, L"account", s->account, COUNTOF(s->account));
+        get_string(path, group, L"secret", s->secret, COUNTOF(s->secret));
+        s->timeout = GetPrivateProfileIntW(group, L"timeout", s->timeout, path);
+        return true;
+    }
     memset(s, 0, sizeof *s); s->id = id;
     if (!get_string(path, group, L"name", s->name, COUNTOF(s->name))) return false;
     s->type = GetPrivateProfileIntW(group, L"type", TR_CHAT, path);
@@ -136,7 +158,7 @@ bool tr_save(TrService *s)
         for (id = 1; id <= TR_SERVICES && tr_load(id, test); id++) {}
         mem_free(test);
     }
-    if (id < 1 || id > TR_SERVICES) { ReleaseMutex(lock); CloseHandle(lock); return false; }
+    if (id < 1 || (id > TR_SERVICES && preset_type(id) != s->type)) { ReleaseMutex(lock); CloseHandle(lock); return false; }
     bool ok = begin_file(path, temp); section(id, group);
 #define WRITE(field) if (ok) ok = put_string(temp, group, TR_WIDE(#field), s->field)
     WRITE(account); WRITE(name); WRITE(url); WRITE(model); WRITE(header); WRITE(options); WRITE(secret);

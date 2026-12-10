@@ -416,8 +416,10 @@ static void line_edit_well(Flow *f, int label_id, const WCHAR *label, int edit_i
     int lines = measured(f, label, width, style.body);
     int h = MAXI(dip(p, 44), lines + dip(p, 18)), control = dip(p, 30), line = dip(p, 20);
     HWND lbl = widget(f, label_id, ROW_TEXT, label, f->x, y + (h - lines) / 2, width, lines + 1);
-    if (lbl)
+    if (lbl) {
+        SetWindowTextW(lbl, label);
         ShowWindow(lbl, SW_SHOW);
+    }
     int wx = f->x + f->w - field, wy = y + (h - control) / 2;
     if (deck[f->which].wells < DECK_WELLS)
         deck[f->which].well[deck[f->which].wells++] = (DeckWell){{wx, wy, wx + field, wy + control}, edit_id};
@@ -841,9 +843,11 @@ static int compose_page(int which, int width, bool create)
             }
             if (S.tr_cur.type == TR_CHAT)
                 line_edit_well(f, PREF_TR_LBL_MODEL, T(TR_MODEL), TR_MODEL, ROW_EDIT);
-            if (official)
-                line_edit_well(f, PREF_TR_LBL_MODEL, S.tr_cur.type == TR_AZURE ? T(TR_REGION) : T(TR_APP_ID), TR_MODEL, ROW_EDIT);
-            else {
+            if (official) {
+                const WCHAR *account = S.tr_cur.type == TR_AZURE ? T(TR_REGION) :
+                                       S.tr_cur.type == TR_YOUDAO ? T(TR_YOUDAO_APP_ID) : T(TR_BAIDU_APPID);
+                line_edit_well(f, PREF_TR_LBL_MODEL, account, TR_MODEL, ROW_EDIT);
+            } else {
                 line_pair_text(f, PREF_TR_LBL_AUTH, T(TR_AUTH), TR_AUTH, ROW_COMBO);
                 HWND lbl = GetDlgItem(p, PREF_TR_LBL_AUTH), cb = GetDlgItem(p, TR_AUTH);
                 if (lbl) ShowWindow(lbl, SW_SHOW);
@@ -889,7 +893,7 @@ static int compose_page(int which, int width, bool create)
             const WCHAR *lbls[5] = {T(TR_SAVE), T(TR_DEFAULT), S.tr_testing ? T(TR_CANCEL) : T(TR_TEST_LABEL),
                                     T(TR_DUPLICATE), T(TR_DELETE)};
             int looks[5] = {LOOK_PRIMARY, LOOK_PLAIN, LOOK_PLAIN, LOOK_PLAIN, LOOK_DANGER};
-            int n = (!S.tr_is_draft && S.tr_cur.id > 0) ? 5 : 4;
+            int n = (!S.tr_is_draft && S.tr_cur.id > 0 && S.tr_cur.id <= TR_SERVICES) ? 5 : 4;
             line_buttons_row(f, ids, lbls, looks, n, 0, NULL);
         }
         card_close(f);
