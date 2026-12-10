@@ -15,6 +15,7 @@ bool pin_receive(const COPYDATASTRUCT *data); /* daemon side, validates the imag
 void pin_also_save(int x, int y); /* right after pin_add pinned a capture at (x, y): also_save for its picture */
 void pin_toggle_all(void);
 void pin_top_all(bool on); /* the setting: every pin above other windows; off, only those switched on by themselves */
+void pin_set_shelf(bool enabled, int max_items, int theme);
 bool pin_any_visible(void);
 void pin_close_all(void);
 int pin_count(void);

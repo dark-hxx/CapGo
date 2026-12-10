@@ -8,7 +8,8 @@ static const int global_labels[HK_COUNT] = {
     [HK_CAPTURE] = S_H_CAPTURE, [HK_COPY] = S_H_COPY,    [HK_QUICK] = S_H_QUICK,   [HK_PIN] = S_H_PIN,
     [HK_TOGGLE] = S_H_TOGGLE,   [HK_PICK] = S_H_PICK,    [HK_RECORD] = S_H_RECORD, [HK_OCR] = S_H_OCR,
     [HK_OCRCOPY] = S_H_OCRCOPY, [HK_TRANSLATE] = S_TR_TRANSLATE,
-    [HK_TRANSLATE_CLIP] = S_TR_CLIPBOARD, [HK_TRANSLATE_CAPTURE] = S_TR_CAPTURE};
+    [HK_TRANSLATE_CLIP] = S_TR_CLIPBOARD, [HK_TRANSLATE_CAPTURE] = S_TR_CAPTURE,
+    [HK_SHELF_TOGGLE] = S_H_SHELF_TOGGLE, [HK_SHELF_ADD] = S_H_SHELF_ADD};
 
 /* What a page paints beneath its controls, in page coordinates: made again with its layout. */
 #define DECK_CARDS 12
@@ -113,6 +114,8 @@ static HWND widget(Flow *f, int id, int kind, const WCHAR *text, int x, int y, i
             }
             if (kind == ROW_CHECK || kind == ROW_RADIO || kind == ROW_ACTION)
                 S.subclass(h, pref_button_proc, 2, 0);
+            if (kind == ROW_PROGRESS)
+                S.subclass(h, pref_progress_proc, 5, 0);
         }
         if (kind == ROW_EDIT || kind == ROW_EDIT_PASS || kind == ROW_EDIT_MULTI) {
             int limit = id == PREF_APPS_EDIT ? 255
@@ -175,7 +178,20 @@ static int text_width(Flow *f, const WCHAR *text, HFONT font)
 }
 static int action_width(Flow *f, const WCHAR *label)
 {
-    return MINI(f->w, MAXI(dip(f->page, 72), text_width(f, label, style.body) + dip(f->page, 28)));
+    int w = text_width(f, label, style.body);
+    if (style.nav_sel)
+        w = MAXI(w, text_width(f, label, style.nav_sel));
+    return MINI(f->w, MAXI(dip(f->page, 72), w + dip(f->page, 28)));
+}
+static void sync_text(HWND h, const WCHAR *text)
+{
+    if (!h || !text)
+        return;
+    WCHAR cur[256];
+    int n = GetWindowTextW(h, cur, COUNTOF(cur));
+    if (n < COUNTOF(cur) - 1 && !lstrcmpW(cur, text))
+        return;
+    SetWindowTextW(h, text);
 }
 
 /* ---- cards and their rows ---- */
@@ -306,7 +322,11 @@ static void line_link(Flow *f, int id, const WCHAR *text)
 }
 static int button_height(Flow *f, const WCHAR *text, int width)
 {
-    return MAXI(dip(f->page, 28), measured(f, text, MAXI(1, width - dip(f->page, 16)), style.body) + dip(f->page, 8));
+    int avail = MAXI(1, width - dip(f->page, 16));
+    int th = measured(f, text, avail, style.body);
+    if (style.nav_sel)
+        th = MAXI(th, measured(f, text, avail, style.nav_sel));
+    return MAXI(dip(f->page, 28), th + dip(f->page, 8));
 }
 static void line_buttons(Flow *f, int first, const WCHAR *one, int second, const WCHAR *two)
 {
@@ -318,9 +338,9 @@ static void line_buttons(Flow *f, int first, const WCHAR *one, int second, const
     }
     int bh = MAXI(button_height(f, one, a), two ? button_height(f, two, b) : 0);
     int y = row(f), h = bh + dip(f->page, 18);
-    widget(f, first, ROW_ACTION, one, f->x, y + (h - bh) / 2, a, bh);
+    sync_text(widget(f, first, ROW_ACTION, one, f->x, y + (h - bh) / 2, a, bh), one);
     if (two)
-        widget(f, second, ROW_ACTION, two, f->x + a + gap, y + (h - bh) / 2, b, bh);
+        sync_text(widget(f, second, ROW_ACTION, two, f->x + a + gap, y + (h - bh) / 2, b, bh), two);
     f->y += h;
 }
 /* A text field in a rounded well, with its apply (and change) buttons beside it. */
@@ -599,14 +619,12 @@ static int compose_page(int which, int width, bool create)
     memset(&deck[which], 0, sizeof deck[which]);
     int top_btn = which == PG_HOTKEYS ? PREF_TO_BUILTIN : (which == PG_TOOLBAR || which == PG_AGENT) ? IDC_DEFAULTS : 0;
     const WCHAR *top_label = which == PG_HOTKEYS ? T(P_BUILTIN) : (which == PG_TOOLBAR || which == PG_AGENT) ? T(DEFAULTS) : NULL;
-    int jump = top_btn && f->width >= dip(p, 360)
-                   ? (which == PG_HOTKEYS ? MINI(dip(p, 160), f->width / 2) : MINI(action_width(f, top_label), f->width / 2))
-                   : 0;
+    int jump = top_btn && f->width >= dip(p, 360) ? MINI(action_width(f, top_label), f->width / 2) : 0;
     int title_width = jump ? f->width - jump - dip(p, 12) : f->width;
     const WCHAR *page_title = (which == PG_TRANSLATE && S.tr_modal) ? T(TR_SERVICES_LABEL) : g_tr[kTabLabels[which]];
     int lines = measured(f, page_title, title_width, style.title);
     widget(f, PREF_TITLE, ROW_TITLE, page_title, f->left, f->y, title_width, lines + 2);
-    int top_bh = jump ? (which == PG_HOTKEYS ? dip(p, 28) : button_height(f, top_label, jump)) : 0;
+    int top_bh = jump ? button_height(f, top_label, jump) : 0;
     if (jump)
         widget(f, top_btn, ROW_ACTION, top_label, f->left + f->width - jump, f->y + (lines - top_bh) / 2, jump, top_bh);
     f->y += MAXI(lines, top_bh) + dip(p, 14);
@@ -700,6 +718,12 @@ static int compose_page(int which, int width, bool create)
         card_open(f);
         line_switch(f, IDC_PIN_TOP, T(G_PIN_TOP), 0);
         line_switch(f, IDC_PIN_TEXT, T(G_PIN_TEXT), 0);
+        card_close(f);
+        head(f, T(P_SHELF_HEAD));
+        card_open(f);
+        line_switch(f, IDC_SHELF_ENABLED, T(G_SHELF_ENABLED), 0);
+        line_switch(f, IDC_SHELF_AUTO, T(G_SHELF_AUTO), 0);
+        line_pair_text(f, P_SHELF_MAX_LABEL, T(G_SHELF_MAX), PREF_SHELF_MAX, ROW_COMBO);
         card_close(f);
         break;
     case PG_RECORD: {
@@ -958,7 +982,8 @@ static int compose_page(int which, int width, bool create)
         card_open(f);
         line_text_help(f, IDC_O_STATE, S.ocr_state, 44, S_O_HINT);
         if (!S.portable)
-            line_buttons(f, IDC_O_INSTALL, T(O_INSTALL_BTN), IDC_O_REMOVE, T(O_REMOVE_BTN));
+            line_buttons(f, IDC_O_INSTALL, (S.ocr_busy && !S.small_download) ? T(O_CANCEL_BTN) : T(O_INSTALL_BTN),
+                         IDC_O_REMOVE, T(O_REMOVE_BTN));
         line_buttons(f, IDC_O_MODEL, S.small_download && S.ocr_busy ? T(O_CANCEL_BTN) :
                      !ocr_small_installed() ? T(O_SMALL_INSTALL) : S.cfg.ocr_small ? T(O_TINY_USE) : T(O_SMALL_USE),
                      IDC_O_SMALL_REMOVE, T(O_SMALL_REMOVE));

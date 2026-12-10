@@ -4,7 +4,7 @@
 #include "annotation_tools.h"
 
 /* OCR hotkeys require the optional module; translation window/clipboard keys do not. */
-enum { HK_CAPTURE = 1, HK_COPY, HK_QUICK, HK_PIN, HK_TOGGLE, HK_PICK, HK_RECORD, HK_OCR, HK_OCRCOPY, HK_TRANSLATE, HK_TRANSLATE_CLIP, HK_TRANSLATE_CAPTURE, HK_COUNT };
+enum { HK_CAPTURE = 1, HK_COPY, HK_QUICK, HK_PIN, HK_TOGGLE, HK_PICK, HK_RECORD, HK_OCR, HK_OCRCOPY, HK_TRANSLATE, HK_TRANSLATE_CLIP, HK_TRANSLATE_CAPTURE, HK_SHELF_TOGGLE, HK_SHELF_ADD, HK_COUNT };
 enum { THEME_AUTO, THEME_LIGHT, THEME_DARK }; /* the capture's bars: as Windows is set, or always one */
 enum { REC_FMT_MP4 = 0, REC_FMT_GIF = 1 };
 enum { REC_AUD_OFF = 0, REC_AUD_SYS = 1, REC_AUD_MIC = 2, REC_AUD_BOTH = 3 };
@@ -41,6 +41,9 @@ typedef struct {
     bool tray;                        /* show the notification-area icon */
     bool pin_top;                     /* every pin stays above other windows */
     bool pin_text;                    /* a clipboard that holds text and no picture can be pinned too */
+    bool shelf_enabled;               /* top-edge pin shelf helper enabled */
+    bool shelf_auto_capture;          /* automatically add copied/saved captures to the shelf */
+    int shelf_max_items;              /* LRU capacity of the shelf (5..100, default 24) */
     bool auto_update;                 /* look for a newer release after start-up, then daily */
     bool exit_ask;                    /* ask before a capture with a selection is left (Esc, the close button) */
     bool cli_capture;                 /* allow headless CLI capture (--full/--window/--rect) */

@@ -259,6 +259,12 @@ ICONS = [
     ("IC_TR_BERGAMOT", "translate-bergamot",
      '<circle cx="11" cy="14" r="7.5" /><path d="M11 6.5C12 2 16 1.8 20 2c-1 4-4.2 5.7-8.2 5" />'
      '<path d="M6.8 14.5a4.5 4.5 0 0 0 3.2 3.8" />'),
+    ("IC_SHELF", "pin-shelf",
+     '<path d="M3 5h18" />'
+     '<path d="M7.5 3.5v3.5" />'
+     '<path d="M16.5 3.5v3.5" />'
+     '<rect x="4" y="7" width="7" height="9" rx="1.5" />'
+     '<rect x="13" y="7" width="7" height="12" rx="1.5" />'),
 ]
 
 

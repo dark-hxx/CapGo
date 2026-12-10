@@ -821,3 +821,48 @@ static LRESULT CALLBACK pref_combo_proc(HWND h, UINT msg, WPARAM w, LPARAM l, UI
     }
     return result;
 }
+
+static void draw_pref_progress(HWND h, HDC dc)
+{
+    RECT r;
+    GetClientRect(h, &r);
+    COLORREF bg = ground(h);
+    SetDCBrushColor(dc, bg);
+    FillRect(dc, &r, GetStockObject(DC_BRUSH));
+    float rad = r.bottom * 0.5f;
+    COLORREF track = style.high ? style.paper : tone(bg, style.ink, style.dark ? 28 : 16);
+    if (style.high) {
+        px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad, style.ink);
+        px_round(1.f, 1.f, (float)r.right - 1.f, (float)r.bottom - 1.f, MAXI(0.f, rad - 1.f), track);
+    } else {
+        px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad, track);
+    }
+    PBRANGE range = {0, 100};
+    SendMessageW(h, PBM_GETRANGE, FALSE, (LPARAM)&range);
+    int pos = (int)SendMessageW(h, PBM_GETPOS, 0, 0);
+    int span = range.iHigh - range.iLow;
+    if (span > 0 && pos > range.iLow) {
+        float ratio = CLAMPI((float)(pos - range.iLow) / (float)span, 0.f, 1.f);
+        int fill_w = CLAMPI(MAXI(r.bottom, (int)lroundf((float)r.right * ratio)), 0, r.right);
+        if (fill_w > 0)
+            px_round(0.f, 0.f, (float)fill_w, (float)r.bottom, rad, style.accent);
+    }
+}
+
+static LRESULT CALLBACK pref_progress_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data)
+{
+    if (m == WM_ERASEBKGND)
+        return 1;
+    if (m == WM_PAINT || m == WM_PRINTCLIENT || (m == WM_PRINT && (l & PRF_CLIENT))) {
+        PAINTSTRUCT ps;
+        HDC dc = m == WM_PAINT ? BeginPaint(h, &ps) : (HDC)w;
+        paint_control(h, dc, draw_pref_progress);
+        if (m == WM_PAINT)
+            EndPaint(h, &ps);
+        return 0;
+    }
+    LRESULT result = S.subclass_default(h, m, w, l);
+    if (m == PBM_SETPOS || m == PBM_SETRANGE || m == PBM_SETRANGE32 || m == PBM_DELTAPOS || m == PBM_STEPIT)
+        InvalidateRect(h, NULL, FALSE);
+    return result;
+}

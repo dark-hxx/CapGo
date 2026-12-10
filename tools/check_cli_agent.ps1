@@ -59,6 +59,11 @@ try {
 #define DAEMON_CLASS L"CapGo.agent_check.daemon"
 #define DAEMON_MUTEX L"Local\\CapGo.agent_check.daemon"
 #define REC_CLI_CLASS L"CapGo.agent_check.rec.cli"
+#define SHELF_CLASS L"CapGo.agent_check.shelf"
+#define SHELF_EDGE_CLASS L"CapGo.agent_check.shelf.e"
+#define SHELF_PREVIEW_CLASS L"CapGo.agent_check.shelf.p"
+#define SHELF_MUTEX L"Local\\CapGo.agent_check.shelf"
+#define SHELF_READY_EVENT L"Local\\CapGo.agent_check.shelf.ready"
 '@ | Set-Content -Path $defs -Encoding ASCII
 
     $cf = @('-Isrc', '-Ires', '-include', $defs, '-std=c11', '-Os', '-Wall', '-Wextra',
@@ -81,7 +86,8 @@ try {
         'src/translate_picture.c', 'src/translate_layout.c', 'src/line2para.c', 'src/translate_offline.c', 'src/module_archive.c',
         'src/json.c', 'src/ocr.c', 'src/ocr_system.c', 'src/ocr_ui.c', 'src/privacy.c', 'src/annotate.c', 'src/ocr_table.c', 'src/ocr_get.c',
         'src/scroll.c', 'src/scroll_edit.c', 'src/snap.c', 'src/rec.c', 'src/rec_av.c', 'src/ov_style.c',
-        'src/ov_arrow.c', 'src/ov_more.c', 'src/icons.c', "$isoDir/CapGo.res"
+        'src/ov_arrow.c', 'src/ov_more.c', 'src/icons.c',
+        'src/shelf/shelf.c', 'src/shelf/shelf_ui.c', 'src/shelf/ole_drag.c', "$isoDir/CapGo.res"
     )
     & gcc @cf '-Wl,--subsystem,windows' -o "$isoDir/CapGo.exe" @exeSrc @ld -lkernel32 -luser32 -lgdi32 -ldwmapi -limm32 -luuid -lgcc
     if ($LASTEXITCODE -ne 0) { throw 'Isolated CapGo.exe compilation failed.' }

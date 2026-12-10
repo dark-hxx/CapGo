@@ -103,6 +103,8 @@ void config_defaults(Config *c)
     hotkey_parse(L"Shift+F3", &c->mod[HK_TOGGLE], &c->vk[HK_TOGGLE]);
     hotkey_parse(L"F4", &c->mod[HK_OCR], &c->vk[HK_OCR]);
     hotkey_parse(L"Shift+F4", &c->mod[HK_OCRCOPY], &c->vk[HK_OCRCOPY]);
+    hotkey_parse(L"Alt+F3", &c->mod[HK_SHELF_TOGGLE], &c->vk[HK_SHELF_TOGGLE]);
+    hotkey_parse(L"Alt+Shift+F3", &c->mod[HK_SHELF_ADD], &c->vk[HK_SHELF_ADD]);
     for (int tool = T_RECT; tool <= T_LAST; tool++) {
         c->toolbar.order[tool - T_RECT] = (uint8_t)tool;
         c->toolbar.enabled |= 1u << tool;
@@ -118,6 +120,9 @@ void config_defaults(Config *c)
     c->tray = true;
     c->pin_top = true;
     c->pin_text = true;
+    c->shelf_enabled = true;
+    c->shelf_auto_capture = false;
+    c->shelf_max_items = 24;
     c->auto_update = true;
     c->exit_ask = true;
     c->cli_capture = true;
@@ -181,7 +186,8 @@ bool config_default_dir(bool record, bool make, WCHAR *dir)
 static const WCHAR *kHkKeys[HK_COUNT] = {NULL,           L"hotkey",        L"copy_hotkey",   L"quick_hotkey",
                                          L"pin_hotkey",   L"toggle_hotkey", L"pick_hotkey",   L"record_hotkey",
                                          L"ocr_hotkey",   L"ocr_copy_hotkey", L"translate_hotkey",
-                                         L"translate_clipboard_hotkey", L"translate_capture_hotkey"};
+                                         L"translate_clipboard_hotkey", L"translate_capture_hotkey",
+                                         L"shelf_toggle_hotkey", L"shelf_add_hotkey"};
 static const WCHAR *kThemes[] = {L"auto", L"light", L"dark"}; /* by THEME_* */
 static const WCHAR *kDetects[] = {L"controls", L"windows", L"elements"}; /* by DETECT_* */
 static const WCHAR *kRecFormats[] = {L"mp4", L"gif"}; /* by REC_FMT_* */
@@ -468,6 +474,10 @@ bool config_load(Config *c)
     c->tray = GetPrivateProfileIntW(L"CapGo", L"tray", 1, path) != 0;
     c->pin_top = GetPrivateProfileIntW(L"CapGo", L"pin_top", 1, path) != 0;
     c->pin_text = GetPrivateProfileIntW(L"CapGo", L"pin_text", 1, path) != 0;
+    c->shelf_enabled = GetPrivateProfileIntW(L"CapGo", L"shelf_enabled", 1, path) != 0;
+    c->shelf_auto_capture = GetPrivateProfileIntW(L"CapGo", L"shelf_auto_capture", 0, path) != 0;
+    int smax = (int)GetPrivateProfileIntW(L"CapGo", L"shelf_max_items", 24, path);
+    c->shelf_max_items = CLAMPI(smax, 5, 100);
     c->auto_update = GetPrivateProfileIntW(L"CapGo", L"auto_update", 1, path) != 0;
     c->exit_ask = GetPrivateProfileIntW(L"CapGo", L"exit_ask", 1, path) != 0;
     c->cli_capture = GetPrivateProfileIntW(L"CapGo", L"cli_capture", 1, path) != 0;
@@ -519,8 +529,11 @@ bool config_save(const Config *c)
         str_addf(&s, L"%s=%s\r\n", kHkKeys[id], k);
     }
     str_addf(&s, L"block_fullscreen=%d\r\nblock_apps=%s\r\n", c->block_fullscreen ? 1 : 0, c->block_apps);
-    str_addf(&s, L"capture=%s\r\ntray=%d\r\nauto_update=%d\r\npin_top=%d\r\npin_text=%d\r\n", c->gdi ? L"gdi" : L"dxgi",
-             c->tray ? 1 : 0, c->auto_update ? 1 : 0, c->pin_top ? 1 : 0, c->pin_text ? 1 : 0);
+    str_addf(&s, L"capture=%s\r\ntray=%d\r\nauto_update=%d\r\npin_top=%d\r\npin_text=%d\r\n"
+             L"shelf_enabled=%d\r\nshelf_auto_capture=%d\r\nshelf_max_items=%d\r\n",
+             c->gdi ? L"gdi" : L"dxgi", c->tray ? 1 : 0, c->auto_update ? 1 : 0, c->pin_top ? 1 : 0,
+             c->pin_text ? 1 : 0, c->shelf_enabled ? 1 : 0, c->shelf_auto_capture ? 1 : 0,
+             CLAMPI(c->shelf_max_items, 5, 100));
     str_addf(&s, L"ocr_small=%d\r\n", c->ocr_small);
     str_addf(&s, L"privacy_whole_line=%d\r\n", c->privacy_whole_line);
     str_add(&s, L"toolbar_tools=");

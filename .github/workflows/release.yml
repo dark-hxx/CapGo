@@ -53,6 +53,27 @@ jobs:
               }
             }
           }
+          $manifestVer = [regex]::Escape("$version.0")
+          foreach ($file in @('res/CapGo.manifest', 'res/cli.manifest')) {
+            $manifest = Get-Content $file -Raw
+            if ($manifest -notmatch ('<assemblyIdentity\s+type="win32"\s+name="CapGo(?:\.cli)?"\s+version="' + $manifestVer + '"')) {
+              throw "$file assemblyIdentity version must match $version.0."
+            }
+          }
+          $changelog = [System.IO.File]::ReadAllText((Resolve-Path 'CHANGELOG.md'), [System.Text.Encoding]::UTF8)
+          $inSection = $false
+          $noteLines = New-Object System.Collections.Generic.List[string]
+          foreach ($line in ($changelog -split "`r?`n")) {
+            if ($line -match '^##\s+(.+?)\s*$') {
+              if ($inSection) { break }
+              if ($matches[1] -eq $version) { $inSection = $true }
+              continue
+            }
+            if ($inSection) { $noteLines.Add($line) }
+          }
+          if (-not $inSection -or [string]::IsNullOrWhiteSpace(($noteLines -join "`n"))) {
+            throw "CHANGELOG.md must contain non-empty release notes under ## $version."
+          }
           "number=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install MinGW-w64
@@ -104,14 +125,58 @@ jobs:
               throw "Missing release asset: $asset"
             }
           }
+          $changelog = [System.IO.File]::ReadAllText((Resolve-Path 'CHANGELOG.md'), [System.Text.Encoding]::UTF8)
+          $inSection = $false
+          $noteLines = New-Object System.Collections.Generic.List[string]
+          foreach ($line in ($changelog -split "`r?`n")) {
+            if ($line -match '^##\s+(.+?)\s*$') {
+              if ($inSection) { break }
+              if ($matches[1] -eq $env:RELEASE_VERSION) { $inSection = $true }
+              continue
+            }
+            if ($inSection) { $noteLines.Add($line) }
+          }
+          $changelogBody = ($noteLines -join "`n").Trim()
+          if ([string]::IsNullOrWhiteSpace($changelogBody)) {
+            throw "CHANGELOG.md must contain non-empty release notes under ## $($env:RELEASE_VERSION)."
+          }
+          $hashLines = foreach ($asset in $assets) {
+            $h = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $asset)"
+          }
+          $ver = $env:RELEASE_VERSION
+          $fence = '```'
+          $releaseNotes = @(
+            '## 更新内容',
+            '',
+            $changelogBody,
+            '',
+            '## 下载说明',
+            '',
+            '| 文件 | 说明 |',
+            '| --- | --- |',
+            '| `CapGo_win_setup_amd64.exe` | 安装包（推荐大多数用户，支持应用内自动更新） |',
+            "| ``CapGo_${ver}_portable_x64.exe`` | 便携单文件版（按需下载本地 OCR 模块） |",
+            "| ``CapGo_${ver}_portable_with_OCR_x64.exe`` | 便携完整版（内置 PP-OCRv6 Tiny 本地识字模块，开箱即用） |",
+            '',
+            '## SHA-256 校验',
+            '',
+            "${fence}text",
+            ($hashLines -join "`n"),
+            $fence,
+            '',
+            "完整历史变更见 [CHANGELOG.md](https://github.com/$repo/blob/$tag/CHANGELOG.md)。"
+          ) -join "`n"
+          $notesFile = Join-Path (Resolve-Path 'build/dist') 'release_notes.md'
+          [System.IO.File]::WriteAllText($notesFile, $releaseNotes, [System.Text.UTF8Encoding]::new($false))
           $draft = gh release view $tag --repo $repo --json isDraft --jq '.isDraft' 2>$null
           if ($LASTEXITCODE -eq 0) {
             if ($draft -ne 'true') { throw "Release $tag is already published." }
           } else {
-            gh release create $tag --repo $repo --verify-tag --draft --title "CapGo $tag" --generate-notes
+            gh release create $tag --repo $repo --verify-tag --draft --title "CapGo $tag" --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw 'Could not create release draft.' }
           }
           gh release upload $tag @assets --repo $repo --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Could not upload release assets.' }
-          gh release edit $tag --repo $repo --draft=false --latest
+          gh release edit $tag --repo $repo --title "CapGo $tag" --notes-file $notesFile --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw 'Could not publish release.' }

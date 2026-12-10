@@ -21,7 +21,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define CAPGO_VERSION L"2.0.1"
+#define CAPGO_VERSION L"2.1.0"
 
 #ifndef DAEMON_CLASS
 #define DAEMON_CLASS L"CapGo.daemon"

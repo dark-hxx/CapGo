@@ -14,6 +14,7 @@
 #include "rec.h"
 #include "ruler_win.h"
 #include "settings.h"
+#include "shelf/shelf.h"
 #include "translate.h"
 #include "translate_offline.h"
 #include "shot.h"
@@ -180,7 +181,8 @@ static void hotkey_apply(int id, UINT mod, UINT vk)
     hotkey_format(mod, vk, k->text);
     /* OCR actions only while there is a module to read text: otherwise they would take keys for nothing.
      * None while they step aside for the program in front: its own keys reach it. */
-    bool wanted = vk && (!(id == HK_OCR || id == HK_OCRCOPY || id == HK_TRANSLATE_CAPTURE) || ocr_there);
+    bool wanted = vk && (!(id == HK_OCR || id == HK_OCRCOPY || id == HK_TRANSLATE_CAPTURE) || ocr_there) &&
+                  (!(id == HK_SHELF_TOGGLE || id == HK_SHELF_ADD) || D.cfg.shelf_enabled);
     k->ok = !wanted || D.aside || D.hk_disabled || RegisterHotKey(D.hwnd, id, mod | MOD_NOREPEAT, vk);
 }
 
@@ -414,7 +416,8 @@ static const WCHAR *kHkOpts[HK_COUNT + 1] = {NULL,           L"--hotkey",       
                                              L"--quick-hotkey", L"--pin-hotkey",    L"--toggle-hotkey",
                                              L"--pick-hotkey",  L"--record-hotkey", L"--ocr-hotkey",
                                              L"--ocr-copy-hotkey", L"--translate-hotkey", L"--translate-clipboard-hotkey",
-                                             L"--translate-capture-hotkey"};
+                                             L"--translate-capture-hotkey", L"--shelf-toggle-hotkey",
+                                             L"--shelf-add-hotkey"};
 
 static bool start_opts_parse(int argc, WCHAR **argv, StartOpts *so, Str *err)
 {
@@ -463,7 +466,8 @@ static void status_text(Str *out)
         [HK_PIN] = S_ST_HK_PIN, [HK_TOGGLE] = S_ST_HK_TOGGLE, [HK_PICK] = S_ST_HK_PICK,
         [HK_RECORD] = S_ST_HK_RECORD, [HK_OCR] = S_ST_HK_OCR, [HK_OCRCOPY] = S_ST_HK_OCRCOPY,
         [HK_TRANSLATE] = S_TR_TRANSLATE, [HK_TRANSLATE_CLIP] = S_TR_CLIPBOARD,
-        [HK_TRANSLATE_CAPTURE] = S_TR_CAPTURE};
+        [HK_TRANSLATE_CAPTURE] = S_TR_CAPTURE, [HK_SHELF_TOGGLE] = S_ST_HK_SHELF_TOGGLE,
+        [HK_SHELF_ADD] = S_ST_HK_SHELF_ADD};
     str_addf(out, T(ST_RUNNING), CAPGO_VERSION, GetCurrentProcessId());
     for (int id = 1; id < HK_COUNT; id++) {
         const Hotkey *k = &D.hk[id];
@@ -509,7 +513,8 @@ static void status_json(Str *out)
 {
     static const WCHAR *keys[HK_COUNT] = {NULL,      L"capture",     L"copy",   L"quick", L"pin",
                                           L"toggle_pins", L"picker", L"record", L"ocr",   L"ocr_copy",
-                                          L"translate", L"translate_clipboard", L"translate_capture"};
+                                          L"translate", L"translate_clipboard", L"translate_capture",
+                                          L"shelf_toggle", L"shelf_add"};
     WCHAR exe[MAX_PATH];
     DWORD exen = GetModuleFileNameW(NULL, exe, COUNTOF(exe));
     str_addf(out,
@@ -684,10 +689,15 @@ static void apply_config(const Config *in, bool force_keys)
     O[OV_DETECT] = (uint8_t)c->detect;
     O[OV_HEX] = c->color_hex ? 1 : 0;
     edge_ruler_set_color(c->cross_color);
+    bool shelf_changed = D.cfg.shelf_enabled != c->shelf_enabled;
+    D.cfg.shelf_enabled = c->shelf_enabled;
     for (int id = 1; id < HK_COUNT; id++)
-        if (force_keys || c->mod[id] != D.hk[id].mod || c->vk[id] != D.hk[id].vk || !D.hk[id].ok)
+        if (force_keys || c->mod[id] != D.hk[id].mod || c->vk[id] != D.hk[id].vk || !D.hk[id].ok ||
+            (shelf_changed && (id == HK_SHELF_TOGGLE || id == HK_SHELF_ADD)))
             hotkey_apply(id, c->mod[id], c->vk[id]);
     pin_top_all(c->pin_top);
+    pin_set_shelf(c->shelf_enabled, c->shelf_max_items, c->theme);
+    shelf_sync_config(c->shelf_enabled, c->shelf_max_items, c->theme, D.once);
     if (c->gdi && gpu_enabled())
         gpu_stop();
     else if (!c->gdi && !gpu_enabled())
@@ -840,7 +850,8 @@ static void release_hotkeys(void)
 
 static int hotkey_state(int id)
 {
-    if (!D.hk[id].vk || ((id == HK_OCR || id == HK_OCRCOPY || id == HK_TRANSLATE_CAPTURE) && !ocr_there))
+    if (!D.hk[id].vk || ((id == HK_OCR || id == HK_OCRCOPY || id == HK_TRANSLATE_CAPTURE) && !ocr_there) ||
+        ((id == HK_SHELF_TOGGLE || id == HK_SHELF_ADD) && !D.cfg.shelf_enabled))
         return 2;
     return D.hk[id].ok ? 1 : 0;
 }
@@ -1756,8 +1767,12 @@ static const WCHAR *app_at(POINT at, WCHAR *path, WCHAR *title)
             continue;
         if ((ex & WS_EX_LAYERED) && GetLayeredWindowAttributes(w, NULL, &alpha, &how) && (how & LWA_ALPHA) && !alpha)
             continue;
-        if (GetWindowThreadProcessId(w, &pid) && pid != me)
+        if (GetWindowThreadProcessId(w, &pid) && pid != me) {
+            GetClassNameW(w, cls, COUNTOF(cls));
+            if (!wcsncmp(cls, L"CapGo.shelf", 11))
+                continue;
             break;
+        }
     }
     if (!w)
         return NULL;
@@ -2338,8 +2353,11 @@ bool capture_copy(HWND owner, const uint32_t *px, int stride, int w, int h)
 
 void capture_copied(const uint32_t *px, int w, int h, int x, int y)
 {
-    if (K.phase != CAP_CLOSED || !capture_asked())
+    if (K.phase != CAP_CLOSED || !capture_asked()) {
         also_save(px, w, h, x, y);
+        if (D.cfg.shelf_enabled && D.cfg.shelf_auto_capture && !D.once)
+            shelf_add_pixels(px, w, w, h, true, true, D.cfg.shelf_max_items, D.cfg.theme);
+    }
     capture_end(END_COPY, px, w, h);
 }
 
@@ -2353,6 +2371,8 @@ bool capture_pin(Img *img, int x, int y, bool at_cursor)
 bool capture_saved(const WCHAR *path, const uint32_t *px, int stride, int w, int h)
 {
     bool ok = image_save(path, px, stride, w, h);
+    if (ok && D.cfg.shelf_enabled && D.cfg.shelf_auto_capture && !D.once)
+        shelf_add_pixels(px, stride, w, h, true, true, D.cfg.shelf_max_items, D.cfg.theme);
     capture_note(END_SAVE, path, ok);
     return ok;
 }
@@ -3191,7 +3211,9 @@ enum {
     TM_TRANSLATE,
     TM_TRANSLATE_CLIP,
     TM_TRANSLATE_CAPTURE,
-    TM_PRIVACY
+    TM_PRIVACY,
+    TM_SHELF_TOGGLE,
+    TM_SHELF_ADD
 };
 
 #define TIMER_TRAY_RECORD 8
@@ -3256,6 +3278,15 @@ static HMENU tray_build_menu(HWND *recorder_out, int *state_out)
             menu_item(pins, TM_CLOSE_PINS, T(M_CLOSE_PINS), 0, true);
             if (!AppendMenuW(m, MF_POPUP, (UINT_PTR)pins, T(TRAY_PINS)))
                 DestroyMenu(pins);
+        }
+    }
+    if (D.cfg.shelf_enabled) {
+        HMENU shelf = CreatePopupMenu();
+        if (shelf) {
+            menu_item(shelf, TM_SHELF_TOGGLE, T(M_SHELF_TOGGLE), HK_SHELF_TOGGLE, true);
+            menu_item(shelf, TM_SHELF_ADD, T(M_SHELF_ADD), HK_SHELF_ADD, true);
+            if (!AppendMenuW(m, MF_POPUP, (UINT_PTR)shelf, T(P_SHELF_HEAD)))
+                DestroyMenu(shelf);
         }
     }
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -3330,6 +3361,20 @@ static void tray_menu(POINT at)
         break;
     case TM_CLOSE_PINS:
         pin_close_all();
+        break;
+    case TM_SHELF_TOGGLE:
+        shelf_toggle(D.cfg.shelf_enabled, D.cfg.shelf_max_items, D.cfg.theme);
+        break;
+    case TM_SHELF_ADD:
+        if (D.cfg.shelf_enabled) {
+            Img im;
+            if (clip_get_image(D.hwnd, &im, false) == EXIT_OK) {
+                shelf_add_pixels(im.px, im.w, im.w, im.h, true, true, D.cfg.shelf_max_items, D.cfg.theme);
+                img_destroy(&im);
+            } else {
+                MessageBeep(MB_ICONWARNING);
+            }
+        }
         break;
     case TM_DISABLE_HK:
         D.hk_disabled = !D.hk_disabled;
@@ -3438,8 +3483,10 @@ static LRESULT CALLBACK daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_SETTINGCHANGE: /* Windows went dark or light */
-        if (lp && !lstrcmpW((const WCHAR *)lp, L"ImmersiveColorSet"))
+        if (lp && !lstrcmpW((const WCHAR *)lp, L"ImmersiveColorSet")) {
             theme_apply();
+            shelf_sync_config(D.cfg.shelf_enabled, D.cfg.shelf_max_items, D.cfg.theme, D.once);
+        }
         return 0;
     case WM_APP_OCR_AVAILABLE:
         if (ocr_probe_done(wp != 0))
@@ -3476,6 +3523,13 @@ static LRESULT CALLBACK daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             }
             if (id == IDC_PIN_TOP)
                 pin_top_all(on);
+            if (id == IDC_SHELF_ENABLED) {
+                pin_set_shelf(D.cfg.shelf_enabled, D.cfg.shelf_max_items, D.cfg.theme);
+                hotkey_apply(HK_SHELF_TOGGLE, D.hk[HK_SHELF_TOGGLE].mod, D.hk[HK_SHELF_TOGGLE].vk);
+                hotkey_apply(HK_SHELF_ADD, D.hk[HK_SHELF_ADD].mod, D.hk[HK_SHELF_ADD].vk);
+                shelf_sync_config(D.cfg.shelf_enabled, D.cfg.shelf_max_items, D.cfg.theme, D.once);
+                watch_apply();
+            }
             if (id == IDC_TRAY) {
                 if (on) tray_add();
                 else tray_remove();
@@ -3542,6 +3596,18 @@ static LRESULT CALLBACK daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             translate_launch(wp == HK_TRANSLATE_CLIP);
         } else if (wp == HK_TRANSLATE_CAPTURE) {
             ocr_capture_mode(3);
+        } else if (wp == HK_SHELF_TOGGLE) {
+            shelf_toggle(D.cfg.shelf_enabled, D.cfg.shelf_max_items, D.cfg.theme);
+        } else if (wp == HK_SHELF_ADD) {
+            if (D.cfg.shelf_enabled) {
+                Img im;
+                if (clip_get_image(D.hwnd, &im, false) == EXIT_OK) {
+                    shelf_add_pixels(im.px, im.w, im.w, im.h, true, true, D.cfg.shelf_max_items, D.cfg.theme);
+                    img_destroy(&im);
+                } else {
+                    MessageBeep(MB_ICONWARNING);
+                }
+            }
         }
         return 0;
     case WM_APP_OCR_THEN:
@@ -3564,6 +3630,7 @@ static LRESULT CALLBACK daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         scroll_edit_close();
         long_cancel();
         pin_close_all();
+        shelf_shutdown();
         edge_ruler_hide();
         ipc_close(ipc_find_dialog(SHORTCUTS_MARK)); /* its windows go with it */
         ipc_close(ipc_find_dialog(SETTINGS_MARK));
@@ -3750,6 +3817,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         return annotate_cli_main(argc, argv);
     if (argc > 1 && arg_eq(argv[1], L"--scroll-cli"))
         return scroll_cli_main(argc, argv);
+    if (argc > 1 && arg_eq(argv[1], L"--shelf"))
+        return shelf_main(inst, argc, argv);
     if (argc > 1 && arg_eq(argv[1], L"--uninstall"))
         return uninstall_main(argc > 2 && (arg_eq(argv[2], L"/S") || arg_eq(argv[2], L"-S")));
 

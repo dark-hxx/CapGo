@@ -477,6 +477,22 @@ static void show_rec_dir(void)
 }
 
 static const int rec_frame_rates[] = {10, 15, 30, 60};
+static const int shelf_max_presets[] = {12, 24, 36, 48};
+static void show_shelf_options(void)
+{
+    HWND page = S.page[PG_PIN];
+    if (!page)
+        return;
+    CheckDlgButton(page, IDC_SHELF_ENABLED, S.cfg.shelf_enabled ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(page, IDC_SHELF_AUTO, S.cfg.shelf_auto_capture ? BST_CHECKED : BST_UNCHECKED);
+    int sel = 1;
+    for (int i = 0; i < COUNTOF(shelf_max_presets); i++)
+        if (S.cfg.shelf_max_items == shelf_max_presets[i])
+            sel = i;
+    SendDlgItemMessageW(page, PREF_SHELF_MAX, CB_SETCURSEL, sel, 0);
+    EnableWindow(GetDlgItem(page, IDC_SHELF_AUTO), S.cfg.shelf_enabled);
+    EnableWindow(GetDlgItem(page, PREF_SHELF_MAX), S.cfg.shelf_enabled);
+}
 static void show_record_options(void)
 {
     HWND page = S.page[PG_RECORD];
@@ -1111,7 +1127,12 @@ static void ocr_show(void)
         lstrcpynW(t, T(O_STATE_NONE), COUNTOF(t));
     lstrcpynW(S.ocr_state, t, COUNTOF(S.ocr_state));
     SetDlgItemTextW(o, IDC_O_STATE, t);
-    SetDlgItemTextW(o, IDC_O_INSTALL, S.ocr_busy ? T(O_CANCEL_BTN) : T(O_INSTALL_BTN));
+    SetDlgItemTextW(o, IDC_O_INSTALL, (S.ocr_busy && !S.small_download) ? T(O_CANCEL_BTN) : T(O_INSTALL_BTN));
+    SetDlgItemTextW(o, IDC_O_MODEL,
+                    (S.ocr_busy && S.small_download) ? T(O_CANCEL_BTN)
+                    : !ocr_small_installed()         ? T(O_SMALL_INSTALL)
+                    : S.cfg.ocr_small                ? T(O_TINY_USE)
+                                                     : T(O_SMALL_USE));
     bool install = !S.portable && (S.ocr_busy ? !S.ocr_cancel : !there), remove = !S.portable && !S.ocr_busy && there && !packed;
     if ((!install && f == GetDlgItem(o, IDC_O_INSTALL)) || (!remove && f == GetDlgItem(o, IDC_O_REMOVE)))
         if (S.nav[PG_OCR])
@@ -1581,6 +1602,8 @@ bool settings_set_switch(Config *cfg, int id, bool on)
     case IDC_DEBUG_LOG: cfg->debug_log = on; break;
     case IDC_PIN_TOP: cfg->pin_top = on; break;
     case IDC_PIN_TEXT: cfg->pin_text = on; break;
+    case IDC_SHELF_ENABLED: cfg->shelf_enabled = on; break;
+    case IDC_SHELF_AUTO: cfg->shelf_auto_capture = on; break;
     case IDC_U_AUTO: cfg->auto_update = on; break;
     case IDC_EXIT_ASK: cfg->exit_ask = on; break;
     case IDC_CLI_CAPTURE: cfg->cli_capture = on; break;
@@ -1604,7 +1627,7 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             show_tip(ctl, g_tr[text], false);
         return;
     }
-    if (code == CBN_SELCHANGE && (id == PREF_REC_FORMAT || id == PREF_FPS || id == PREF_AUDIO)) {
+    if (code == CBN_SELCHANGE && (id == PREF_REC_FORMAT || id == PREF_FPS || id == PREF_AUDIO || id == PREF_SHELF_MAX)) {
         int value = (int)SendMessageW(ctl, CB_GETCURSEL, 0, 0);
         if (value < 0) return;
         if (id == PREF_REC_FORMAT) {
@@ -1612,6 +1635,8 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             EnableWindow(GetDlgItem(page, PREF_AUDIO), value == REC_FMT_MP4);
         } else if (id == PREF_FPS) {
             S.cfg.rec_fps = rec_frame_rates[value];
+        } else if (id == PREF_SHELF_MAX) {
+            S.cfg.shelf_max_items = shelf_max_presets[CLAMPI(value, 0, COUNTOF(shelf_max_presets) - 1)];
         } else S.cfg.rec_audio = value;
         apply();
         return;
@@ -1669,6 +1694,10 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         if (settings_set_switch(&S.cfg, id, on)) {
             if (id == IDC_APP_NAME)
                 EnableWindow(GetDlgItem(page, IDC_APP_TITLE), on);
+            if (id == IDC_SHELF_ENABLED) {
+                EnableWindow(GetDlgItem(page, IDC_SHELF_AUTO), on);
+                EnableWindow(GetDlgItem(page, PREF_SHELF_MAX), on);
+            }
             if (save_settings())
                 notify_daemon(id, on);
             return;
@@ -1919,8 +1948,12 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         } else if (page == S.page[PG_PIN]) {
             S.cfg.pin_top = d.pin_top;
             S.cfg.pin_text = d.pin_text;
+            S.cfg.shelf_enabled = d.shelf_enabled;
+            S.cfg.shelf_auto_capture = d.shelf_auto_capture;
+            S.cfg.shelf_max_items = d.shelf_max_items;
             CheckDlgButton(page, IDC_PIN_TOP, d.pin_top);
             CheckDlgButton(page, IDC_PIN_TEXT, d.pin_text);
+            show_shelf_options();
         } else if (page == S.page[PG_PICKER]) {
             S.cfg.color_hex = d.color_hex;
             CheckRadioButton(page, PREF_PICK_FMT, PREF_PICK_FMT + 60,
@@ -4625,6 +4658,8 @@ static void layout_pages(void)
     if (S.page_width[i] != cols) {
         S.page_width[i] = cols;
         S.page_height[i] = compose_page(i, cols, false);
+        if (S.page[i])
+            InvalidateRect(S.page[i], NULL, TRUE);
     }
     SCROLLINFO info = {sizeof info, SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0,
                        MAXI(0, S.page_height[i] - 1), (UINT)MAXI(1, ht)};
@@ -4640,6 +4675,10 @@ static bool ensure_page(int i)
     if (!S.page[i]) {
         if (i == PG_TRANSLATE)
             tr_init_state();
+        if (i == PG_AGENT) {
+            agent_sync_state();
+            agent_sync_summary();
+        }
         S.page[i] = lang_dialog_create(S.inst, IDD_PAGE_GENERAL, S.viewport, page_proc);
         if (!S.page[i])
             return false;
@@ -4781,6 +4820,12 @@ static void populate_page(int i)
     case PG_PIN:
         CheckDlgButton(p, IDC_PIN_TOP, S.cfg.pin_top);
         CheckDlgButton(p, IDC_PIN_TEXT, S.cfg.pin_text);
+        SendDlgItemMessageW(p, PREF_SHELF_MAX, CB_RESETCONTENT, 0, 0);
+        for (int k = 0; k < COUNTOF(shelf_max_presets); k++) {
+            wsprintfW(t, L"%d", shelf_max_presets[k]);
+            SendDlgItemMessageW(p, PREF_SHELF_MAX, CB_ADDSTRING, 0, (LPARAM)t);
+        }
+        show_shelf_options();
         break;
     case PG_RECORD: {
         add_pref_tip(p, IDC_SAVE_LABEL, S.shared_path);
@@ -5063,6 +5108,9 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             Config f;
             if (config_load(&f)) {
                 S.saved.pin_top = S.cfg.pin_top = f.pin_top;
+                S.saved.shelf_enabled = S.cfg.shelf_enabled = f.shelf_enabled;
+                S.saved.shelf_auto_capture = S.cfg.shelf_auto_capture = f.shelf_auto_capture;
+                S.saved.shelf_max_items = S.cfg.shelf_max_items = f.shelf_max_items;
                 S.saved.exit_ask = S.cfg.exit_ask = f.exit_ask;
                 S.saved.color_hex = S.cfg.color_hex = f.color_hex;
                 S.saved.rec_format = S.cfg.rec_format = f.rec_format;
@@ -5075,6 +5123,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 CheckDlgButton(S.page[PG_PICKER], PREF_PICK_FMT, f.color_hex);
                 CheckDlgButton(S.page[PG_PICKER], PREF_PICK_FMT + 60, !f.color_hex);
                 CheckDlgButton(S.page[PG_PIN], IDC_PIN_TOP, f.pin_top ? BST_CHECKED : BST_UNCHECKED);
+                show_shelf_options();
                 CheckDlgButton(S.page[PG_CAPTURE], IDC_EXIT_ASK, f.exit_ask ? BST_CHECKED : BST_UNCHECKED);
             }
         }

@@ -661,6 +661,12 @@ X(ST_HK_PICK,
 X(ST_HK_RECORD,
   "录屏热键", "螢幕錄影快速鍵", "Recording key", "録画キー", "녹화 단축키", "Touche enregistrement",
   "Bildschirmaufnahme-Taste", "Atajo grabar")
+X(ST_HK_SHELF_TOGGLE,
+  "贴图架热键", "貼圖架快速鍵", "Pin shelf key", "シェルフキー", "선반 단축키", "Touche tablette",
+  "Ablagetaste", "Atajo estante")
+X(ST_HK_SHELF_ADD,
+  "收至贴图架", "收至貼圖架", "Send to shelf", "シェルフへ追加", "선반에 넣기", "Vers tablette",
+  "In Ablage", "Al estante")
 X(ST_RUNNING,
   "CapGo %s 正在后台运行（PID %lu）\n", "CapGo %s 正在背景執行（PID %lu）\n",
   "CapGo %s is running (PID %lu)\n", "CapGo %s 実行中（PID %lu）\n", "CapGo %s 실행 중 (PID %lu)\n",
@@ -807,6 +813,12 @@ X(M_HIDE_PINS,
 X(M_CLOSE_PINS,
   "关闭所有贴图", "關閉所有貼圖", "Close all pins", "すべてのピンを閉じる", "고정 이미지 모두 닫기",
   "Fermer les épingles", "Alle Pins schließen", "Cerrar las fijadas")
+X(M_SHELF_TOGGLE,
+  "显隐贴图架", "顯示/隱藏貼圖架", "Toggle pin shelf", "ピンシェルフ切替", "핀 선반 토글",
+  "Afficher la tablette", "Pin-Ablage ein/aus", "Mostrar/ocultar estante")
+X(M_SHELF_ADD,
+  "剪贴板收至贴图架", "剪貼簿收至貼圖架", "Send clipboard to shelf", "クリップボードをシェルフへ", "클립보드를 선반에 넣기",
+  "Presse-papiers vers tablette", "Zwischenablage in Ablage", "Portapapeles al estante")
 X(M_DISABLE_HK,
   "禁用快捷键", "停用快速鍵", "Disable hotkeys", "ホットキーを無効化", "단축키 비활성화",
   "Désactiver les raccourcis", "Tastenkürzel deaktivieren", "Desactivar atajos")
@@ -879,6 +891,26 @@ X(G_PIN_TEXT,
   "剪贴板文字贴图", "剪貼簿文字貼圖", "Pin clipboard text", "クリップボードのテキストをピン留めする",
   "클립보드의 텍스트 고정", "Épingler le texte du presse-papiers", "Text aus der Zwischenablage anheften",
   "Fijar el texto del portapapeles")
+X(P_SHELF_HEAD,
+  "贴图架", "貼圖架", "Pin shelf", "ピンシェルフ", "핀 선반",
+  "Tablette d'épingles", "Pin-Ablage", "Estante de pines")
+X(G_SHELF_ENABLED,
+  "启用顶部贴图架（悬停顶边展开，支持拖出图片与拖动贴图吸附）",
+  "啟用頂部貼圖架（懸停頂邊展開，支援拖出圖片與拖動貼圖吸附）",
+  "Enable top-edge pin shelf (hover top edge, drag out, or drop pins)",
+  "上端ピンシェルフを有効にする（上端ホバー・ドラッグ出力・吸着）",
+  "상단 핀 선반 사용 (상단 마우스 오버, 드래그 내보내기, 끌어다 놓기)",
+  "Activer la tablette supérieure (survol en haut, glisser-déposer)",
+  "Obere Pin-Ablage aktivieren (oberer Rand, Herausziehen, Andocken)",
+  "Activar estante superior (borde superior, arrastrar y acoplar)")
+X(G_SHELF_AUTO,
+  "每次截图后自动放入贴图架", "每次截圖後自動放入貼圖架", "Automatically add captures to pin shelf",
+  "キャプチャ後に自動でシェルフへ追加", "캡처 후 자동으로 핀 선반에 추가",
+  "Ajouter automatiquement chaque capture à la tablette", "Aufnahmen automatisch in die Pin-Ablage legen",
+  "Añadir capturas automáticamente al estante")
+X(G_SHELF_MAX,
+  "最多保留图片数量:", "最多保留圖片數量:", "Maximum stored images:", "最大保存枚数:",
+  "최대 보관 이미지 수:", "Nombre maximal d'images :", "Maximale Bilderanzahl:", "Máximo de imágenes:")
 X(G_LANG, "语言:", "語言:", "Language:", "言語:", "언어:", "Langue :", "Sprache:", "Idioma:")
 X(G_LANG_AUTO, "自动（%s）", "自動（%s）", "Auto (%s)", "自動（%s）", "자동 (%s)", "Auto (%s)", "Automatisch (%s)",
   "Automático (%s)")
@@ -997,6 +1029,12 @@ X(H_PICK, "取色器:", "取色器:", "Color picker:", "カラーピッカー:",
   "Cuentagotas:")
 X(H_RECORD, "录屏:", "螢幕錄影:", "Screen recording:", "画面録画:", "화면 녹화:", "Filmer l'écran :",
   "Bildschirmaufnahme:", "Grabar pantalla:")
+X(H_SHELF_TOGGLE,
+  "显隐贴图架:", "顯示/隱藏貼圖架:", "Pin shelf:", "ピンシェルフ:", "핀 선반:", "Tablette :",
+  "Pin-Ablage:", "Estante:")
+X(H_SHELF_ADD,
+  "收至贴图架:", "收至貼圖架:", "Send to shelf:", "シェルフへ追加:", "선반에 넣기:", "Vers la tablette :",
+  "In Pin-Ablage:", "Al estante:")
 X(H_HINT,
   "单击输入框后按下新的快捷键，Backspace 清除。", "點一下輸入框後按下新的快速鍵，Backspace 清除。",
   "Click a field, then press the new keys. Backspace clears it.",
@@ -1403,6 +1441,47 @@ X(PM_TOP_ALL, "置顶所有贴图", "置頂所有貼圖", "All pins on top", "�
   "Toutes les épingles au premier plan", "Alle Pins im Vordergrund", "Todas las imágenes siempre visibles")
 X(PM_TOP, "置顶这个贴图", "置頂這張貼圖", "This pin on top", "このピンを手前に表示", "이 고정 이미지를 위에",
   "Cette épingle au premier plan", "Diesen Pin im Vordergrund", "Esta imagen siempre visible")
+X(PM_TO_SHELF,
+  "收到贴图架", "收到貼圖架", "Send to pin shelf", "シェルフへしまう", "선반에 보관",
+  "Envoyer vers la tablette", "In Pin-Ablage legen", "Enviar al estante")
+
+/* ---- pin shelf (shelf/) ---- */
+X(SH_EMPTY,
+  "暂无暂存图片 · 拖动贴图到顶部或按快捷键入架",
+  "尚無暫存圖片 · 拖動貼圖到頂部或按快速鍵入架",
+  "Shelf is empty · Drag a pin to top or press hotkey",
+  "画像がありません · ピンを上端へドラッグまたはキーで追加",
+  "보관된 이미지 없음 · 고정 이미지를 위로 끌거나 단축키를 누르세요",
+  "Tablette vide · Glissez une épingle en haut ou utilisez le raccourci",
+  "Ablage leer · Pin nach oben ziehen oder Tastenkürzel drücken",
+  "Estante vacío · Arrastra arriba o usa el atajo")
+X(SH_DROP_HINT,
+  "松手收到贴图架", "放開收到貼圖架", "Drop to store in pin shelf", "離してシェルフに収納",
+  "놓아서 선반에 보관", "Relâcher pour ranger", "Loslassen zum Ablegen", "Suelta para guardar")
+X(SH_COPIED, "已复制到剪贴板", "已複製到剪貼簿", "Copied", "コピーしました", "복사됨", "Copié", "Kopiert", "Copiado")
+X(SH_SAVED, "已保存", "已儲存", "Saved", "保存しました", "저장됨", "Enregistré", "Gespeichert", "Guardado")
+X(SH_SAVE_FAILED, "保存失败", "儲存失敗", "Save failed", "保存できません", "저장 실패", "Échec", "Fehlgeschlagen",
+  "Error al guardar")
+X(SH_UNPIN,
+  "取下贴到桌面", "取下貼到桌面", "Pin to screen", "デスクトップへピン留め", "바탕화면에 고정",
+  "Épingler à l'écran", "Anheften", "Fijar en pantalla")
+X(SH_COPY,
+  "复制图片", "複製圖片", "Copy image", "画像をコピー", "이미지 복사",
+  "Copier l'image", "Bild kopieren", "Copiar imagen")
+X(SH_SAVE,
+  "另存为...", "另存新檔...", "Save as...", "名前を付けて保存...", "다른 이름으로 저장...",
+  "Enregistrer sous...", "Speichern unter...", "Guardar como...")
+X(SH_OCR,
+  "识别文字", "辨識文字", "Read text", "文字認識", "텍스트 인식",
+  "Lire le texte", "Text erkennen", "Leer texto")
+X(SH_OPEN_DIR,
+  "打开缓存位置", "開啟快取位置", "Open cache folder", "キャッシュを開く", "캐시 폴더 열기",
+  "Ouvrir le cache", "Cache-Ordner öffnen", "Abrir caché")
+X(SH_REMOVE,
+  "移出贴图架", "移出貼圖架", "Remove", "削除", "제거", "Retirer", "Entfernen", "Quitar")
+X(SH_CLEAR_ALL,
+  "清空贴图架", "清空貼圖架", "Clear all", "すべて削除", "모두 비우기",
+  "Tout vider", "Alle leeren", "Vaciar todo")
 
 /* ---- text recognition (ocr.c) ---- */
 X(PRIVACY_CAPTURE, "隐私截图", "隱私截圖", "Privacy screenshot", "プライバシー保護スクリーンショット", "개인정보 가림 캡처",

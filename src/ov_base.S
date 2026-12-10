@@ -128,6 +128,15 @@ kNumber:        .long 10, 13, 18
 /* L"CapGo.poke" */
 .Lw_poke:       .short 0x0043, 0x0061, 0x0070, 0x0047, 0x006F, 0x002E, 0x0070
                 .short 0x006F, 0x006B, 0x0065, 0
+/* L"CapGo.shelf" */
+.Lw_shelf:      .short 0x0043, 0x0061, 0x0070, 0x0047, 0x006F, 0x002E, 0x0073
+                .short 0x0068, 0x0065, 0x006C, 0x0066, 0
+/* L"CapGo.shelf.e" */
+.Lw_shelf_e:    .short 0x0043, 0x0061, 0x0070, 0x0047, 0x006F, 0x002E, 0x0073
+                .short 0x0068, 0x0065, 0x006C, 0x0066, 0x002E, 0x0065, 0
+/* L"CapGo.shelf.p" */
+.Lw_shelf_p:    .short 0x0043, 0x0061, 0x0070, 0x0047, 0x006F, 0x002E, 0x0073
+                .short 0x0068, 0x0065, 0x006C, 0x0066, 0x002E, 0x0070, 0
 
 /* ---- macros ------------------------------------------------------------------------------ */
 
@@ -851,6 +860,21 @@ FUNC enum_cb
         API lstrcmpW
         test eax, eax
         jz .Lec_ret                     /* ours, shown for the capture */
+        lea rcx, [rsp + 48]
+        lea rdx, [rip + .Lw_shelf]
+        API lstrcmpW
+        test eax, eax
+        jz .Lec_ret
+        lea rcx, [rsp + 48]
+        lea rdx, [rip + .Lw_shelf_e]
+        API lstrcmpW
+        test eax, eax
+        jz .Lec_ret
+        lea rcx, [rsp + 48]
+        lea rdx, [rip + .Lw_shelf_p]
+        API lstrcmpW
+        test eax, eax
+        jz .Lec_ret
 .Lec_bounds:
         mov rcx, rbx
         mov edx, OB_DWMWA_EXTENDED_FRAME_BOUNDS

@@ -205,6 +205,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
             DestroyMenu(menu);
         }
     }
+    D.cfg.shelf_enabled = true;
+    {
+        HWND recorder = NULL;
+        int actual = -1;
+        HMENU menu = tray_build_menu(&recorder, &actual);
+        tray_check(menu != NULL && GetMenuState(menu, TM_SHELF_TOGGLE, MF_BYCOMMAND) != (UINT)-1 &&
+                   GetMenuState(menu, TM_SHELF_ADD, MF_BYCOMMAND) != (UINT)-1,
+                   "Pin shelf submenu items missing when shelf_enabled is true");
+        if (menu)
+            DestroyMenu(menu);
+    }
+    D.cfg.shelf_enabled = false;
     DestroyWindow(fixture_recorder);
     fixture_recorder = NULL;
     tray_check(tray_rec_state(NULL) == REC_IDLE, "Missing recorder must be idle");

@@ -7,6 +7,7 @@
 #include "overlay.h"
 #include "config.h"
 #include "settings.h"
+#include "shelf/shelf.h"
 #include <dwmapi.h>
 #include <math.h>
 #include <windowsx.h>
@@ -18,7 +19,7 @@
 #define TIMER_LABEL 1
 #define TIMER_REST 2 /* the wheel has stopped zooming */
 #define WM_APP_OUTLINE (WM_APP + 7)
-enum { CM_COPY = 1, CM_SAVE, CM_OCR, CM_RESET, CM_TOP_ALL, CM_TOP, CM_CLOSE, CM_CLOSE_ALL, CM_SETTINGS };
+enum { CM_COPY = 1, CM_SAVE, CM_OCR, CM_TO_SHELF, CM_RESET, CM_TOP_ALL, CM_TOP, CM_CLOSE, CM_CLOSE_ALL, CM_SETTINGS };
 
 typedef struct Pin {
     int id;
@@ -33,6 +34,7 @@ typedef struct Pin {
     RECT win_rc;
     bool esc_down;
     bool rough;    /* shrunk while the wheel turns: stretched the fast way until it rests */
+    bool shelf_over;
     int saving;    /* save dialogs open for this pin */
     RECT label_rc; /* what the label covers; empty: none shows */
     float label_s; /* the scale label_rc was measured at */
@@ -49,6 +51,9 @@ static struct {
     int count;
     int next_id;
     bool top_all; /* the setting: every pin above other windows */
+    bool shelf_enabled;
+    int shelf_max;
+    int shelf_theme;
 } P;
 
 /* Paint while cloaked. WM_PAINT can finish before DWM picks up the GDI
@@ -78,6 +83,13 @@ void pin_top_all(bool on)
     P.top_all = on;
     for (Pin *p = P.list; p; p = p->next)
         pin_layer(p);
+}
+
+void pin_set_shelf(bool enabled, int max_items, int theme)
+{
+    P.shelf_enabled = enabled;
+    P.shelf_max = max_items;
+    P.shelf_theme = theme;
 }
 
 static Pin *pin_of(HWND h) { return (Pin *)GetWindowLongPtrW(h, GWLP_USERDATA); }
@@ -200,6 +212,8 @@ static void pin_menu(Pin *p, POINT at)
     AppendMenuW(m, MF_STRING, CM_SAVE, T(PM_SAVE));
     if (ocr_there)
         AppendMenuW(m, MF_STRING, CM_OCR, T(PM_OCR));
+    if (P.shelf_enabled)
+        AppendMenuW(m, MF_STRING, CM_TO_SHELF, T(PM_TO_SHELF));
     AppendMenuW(m, MF_STRING | (p->zoom == 1.f && p->alpha == 100 ? MF_GRAYED : 0), CM_RESET, T(PM_RESET));
     AppendMenuW(m, MF_STRING | (P.top_all ? MF_CHECKED : 0), CM_TOP_ALL, T(PM_TOP_ALL));
     AppendMenuW(m, MF_STRING | (p->top ? MF_CHECKED : 0), CM_TOP, T(PM_TOP));
@@ -224,6 +238,11 @@ static void pin_menu(Pin *p, POINT at)
         ocr_picture(p->img.px, p->img.w, p->img.h, wr, NULL);
         break;
     }
+    case CM_TO_SHELF:
+        if (shelf_add_pixels(p->img.px, p->img.w, p->img.w, p->img.h, true,
+                             P.shelf_enabled, P.shelf_max, P.shelf_theme))
+            DestroyWindow(h);
+        break;
     case CM_RESET: {
         RECT wr;
         GetWindowRect(h, &wr);
@@ -437,8 +456,22 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             POINT c;
             GetCursorPos(&c);
             if (!p->resize_edge) {
-                SetWindowPos(h, NULL, p->win_pt.x + c.x - p->drag_pt.x, p->win_pt.y + c.y - p->drag_pt.y, 0, 0,
-                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                int nx = p->win_pt.x + c.x - p->drag_pt.x;
+                int ny = p->win_pt.y + c.y - p->drag_pt.y;
+                SetWindowPos(h, NULL, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                if (P.shelf_enabled) {
+                    RECT cur_rc = {nx, ny, nx + (p->win_rc.right - p->win_rc.left),
+                                   ny + (p->win_rc.bottom - p->win_rc.top)};
+                    bool over = shelf_pin_drag_check(c, &cur_rc, true, true);
+                    if (over && !p->shelf_over) {
+                        flash_label(p, T(SH_DROP_HINT));
+                    } else if (!over && p->shelf_over) {
+                        KillTimer(h, TIMER_LABEL);
+                        label_changed(p, p->label_rc);
+                        p->label_rc = (RECT){0};
+                    }
+                    p->shelf_over = over;
+                }
             } else {
                 int e = p->resize_edge;
                 int dx = c.x - p->drag_pt.x, dy = c.y - p->drag_pt.y;
@@ -481,10 +514,20 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_CAPTURECHANGED:
         if (p->drag) {
             bool was_rough = p->rough;
+            bool drop_shelf = p->shelf_over;
             p->drag = false;
             p->resize_edge = 0;
+            p->shelf_over = false;
+            if (drop_shelf)
+                shelf_pin_drag_check((POINT){0, 0}, NULL, false, true);
             if (m == WM_LBUTTONUP)
                 ReleaseCapture();
+            if (m == WM_LBUTTONUP && drop_shelf && P.shelf_enabled &&
+                shelf_add_pixels(p->img.px, p->img.w, p->img.w, p->img.h, true,
+                                 P.shelf_enabled, P.shelf_max, P.shelf_theme)) {
+                DestroyWindow(h);
+                return 0;
+            }
             if (was_rough) {
                 p->rough = false;
                 KillTimer(h, TIMER_REST);
@@ -492,6 +535,7 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             }
         } else {
             p->resize_edge = 0;
+            p->shelf_over = false;
         }
         return 0;
     case WM_LBUTTONDBLCLK:
