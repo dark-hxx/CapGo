@@ -24,7 +24,7 @@ extern const int kStroke[], kMarker[], kBlock[], kFont[], kNumber[];
 enum {
     SE_T_RECT, SE_T_ELLIPSE, SE_T_LINE, SE_T_ARROW,
     SE_T_PEN, SE_T_MARKER, SE_T_MOSAIC, SE_T_TEXT, SE_T_NUMBER,
-    SE_TOOL_COUNT
+    SE_T_MOSAIC_BRUSH, SE_TOOL_COUNT
 };
 enum {
     SE_B_BASE = 100,
@@ -36,7 +36,7 @@ enum {
 };
 
 static const int kToolIcons[SE_TOOL_COUNT] = {
-    IC_RECT, IC_ELLIPSE, IC_LINE, IC_ARROW, IC_PEN, IC_MARKER, IC_MOSAIC, IC_TEXT, IC_NUMBER
+    IC_RECT, IC_ELLIPSE, IC_LINE, IC_ARROW, IC_PEN, IC_MARKER, IC_MOSAIC, IC_TEXT, IC_NUMBER, IC_MOSAIC
 };
 
 typedef struct {
@@ -303,6 +303,11 @@ static POINT constrain_pt(int tool, POINT a, POINT b)
 
 /* ---- annotation rendering ---------------------------------------------------------------- */
 
+static bool uses_points(int tool)
+{
+    return tool == SE_T_PEN || tool == SE_T_MARKER || tool == SE_T_MOSAIC_BRUSH;
+}
+
 static void draw_one_anno(const Surf *dst, const Surf *orig_s, HDC dc, const SeAnno *a)
 {
     int ox = dst->ox, oy = dst->oy;
@@ -353,6 +358,9 @@ static void draw_one_anno(const Surf *dst, const Surf *orig_s, HDC dc, const SeA
         }
         break;
     }
+    case SE_T_MOSAIC_BRUSH:
+        d_mosaic_brush(dst, orig_s, a->pts, a->npts, kBlock[a->size_idx] * 2);
+        break;
     case SE_T_MOSAIC: {
         RECT r = rect_corners(a->a, a->b);
         d_mosaic(dst, orig_s, r, kBlock[a->size_idx]);
@@ -511,7 +519,7 @@ static void layout_header(void)
     int margin = se_px(12), pad = se_px(6), bs = se_px(30), step = se_px(32), sep_w = se_px(10);
     int y1 = (SE.tb_h - bs) / 2;
 
-    /* Row 1 left card: 9 annotation tools + undo/redo */
+    /* Row 1 left card: annotation tools + undo/redo */
     int lx = margin + pad;
     int l_start = margin;
     for (int i = 0; i < SE_TOOL_COUNT; i++) {
@@ -587,6 +595,7 @@ static int hit_header(POINT pt)
 static const WCHAR *header_status_text(void)
 {
     int id = SE.hover;
+    if (id == SE_T_MOSAIC_BRUSH) return T(MOSAIC_BRUSH_LABEL);
     if (id >= 0 && id < SE_TOOL_COUNT)
         return g_tr[S_TIP_TOOL1 + id];
     switch (id) {
@@ -639,6 +648,9 @@ static void paint_header(HWND h)
             float pad = (float)(r.right - r.left - isz) * 0.5f;
             d_icon(&s, kToolIcons[id], (float)r.left + pad, (float)r.top + pad, (float)isz,
                    act ? th.sel_fg : th.ink);
+            if (id == SE_T_MOSAIC_BRUSH)
+                d_icon(&s, IC_PEN, r.left + pad + isz * .4f, r.top + pad + isz * .4f,
+                       isz * .8f, act ? th.sel_fg : th.ink);
         } else if (id >= SE_B_BASE && id <= SE_B_OK) {
             if (id == SE_B_UNDO || id == SE_B_OK)
                 d_fill(&s, (RECT){r.left - se_px(5), r.top + se_px(6), r.left - se_px(4), r.bottom - se_px(6)},
@@ -1035,7 +1047,7 @@ static LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SE.live.color = kColors[SE.color_idx];
         SE.live.size_idx = SE.size_idx;
         SE.live.a = SE.live.b = ip;
-        if (SE.tool == SE_T_PEN || SE.tool == SE_T_MARKER)
+        if (uses_points(SE.tool))
             push_pt(&SE.live, ip);
         SE.drawing = true;
         SetCapture(h);
@@ -1056,7 +1068,7 @@ static LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!SE.drawing)
             return 0;
         POINT ip = view_to_img(vp);
-        if (SE.live.tool == SE_T_PEN || SE.live.tool == SE_T_MARKER)
+        if (uses_points(SE.live.tool))
             push_pt(&SE.live, ip);
         else
             SE.live.b = constrain_pt(SE.live.tool, SE.live.a, ip);
@@ -1071,13 +1083,13 @@ static LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         if (SE.drawing) {
             POINT ip = view_to_img((POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
-            if (SE.live.tool == SE_T_PEN || SE.live.tool == SE_T_MARKER)
+            if (uses_points(SE.live.tool))
                 push_pt(&SE.live, ip);
             else
                 SE.live.b = constrain_pt(SE.live.tool, SE.live.a, ip);
             SE.drawing = false;
             if (GetCapture() == h) ReleaseCapture();
-            bool valid = (SE.live.tool == SE_T_PEN || SE.live.tool == SE_T_MARKER)
+            bool valid = (uses_points(SE.live.tool))
                          ? SE.live.npts >= 1
                          : (SE.live.a.x != SE.live.b.x || SE.live.a.y != SE.live.b.y);
             if (!valid || !push_anno(&SE.live))

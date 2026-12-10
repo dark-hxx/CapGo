@@ -38,6 +38,7 @@ void d_arrow(const Surf *s, float x0, float y0, float x1, float y1, float w, uin
 
 /* Pixelate r on dst; block averages are read from src (may equal dst). */
 void d_mosaic(const Surf *dst, const Surf *src, RECT r, int block);
+void d_mosaic_brush(const Surf *dst, const Surf *src, const POINT *points, int count, int width);
 void d_gaussian_blur(const Surf *dst, const Surf *src, RECT r, int size);
 /* r shows its own middle z times larger, read from src (may equal dst). */
 void d_lens(const Surf *dst, const Surf *src, RECT r, int z);

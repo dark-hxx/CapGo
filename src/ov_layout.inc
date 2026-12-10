@@ -67,8 +67,8 @@
 #define B_CUSTOM                     58 /* custom color swatch and color dialog */
 #define B_SAMPLE                     59 /* pick an annotation color from the screenshot */
 #define B_FILL                       60 /* shape style buttons, indexed by SHAPE_* */
-#define B_SPOT_MODE                  65
-#define B_HIGHLIGHT_MODE             66
+#define B_SPOT_MODE                  71
+#define B_HIGHLIGHT_MODE             72
 #define SHAPE_SOLID                  1
 #define SHAPE_GRADIENT               2
 #define B_PIXELATE                   63
@@ -77,9 +77,11 @@
 #define B_ARROW_DASHED               68
 #define B_STROKE_GRADIENT            69
 #define B_MORE                       70
+#define B_MOSAIC_BRUSH               65
 #define STROKE_DASHED                1
 #define STROKE_GRADIENT              2
 #define MOSAIC_BLUR                  1
+#define MOSAIC_BRUSH                 2
 #define ACT_COPY                     0
 #define ACT_SAVE                     1
 #define ACT_PIN                      2

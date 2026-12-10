@@ -388,6 +388,9 @@ SFUNC scale_tab
         jz 7f
         lea eax, [rax + rcx*2]
         add eax, dword ptr [rip + .Ls7]
+        test edx, PB_MOSAIC
+        jz 7f
+        add eax, ecx
 7:      test edx, PB_STROKE
         jz 8f
         add eax, ecx
@@ -933,7 +936,7 @@ ENDF
 FUNC tip_text
         ENDPROLOG
         lea eax, [rcx - B_CUSTOM]
-        cmp eax, B_MORE - B_CUSTOM
+        cmp eax, B_HIGHLIGHT_MODE - B_CUSTOM
         jbe .Ltip_style
         lea eax, [rcx - T_RECT]
         cmp eax, T_LAST - T_RECT
@@ -1157,6 +1160,7 @@ FUNC tb_items
         jz 7f
         TB_ITEM B_PIXELATE
         TB_ITEM B_BLUR
+        TB_ITEM B_MOSAIC_BRUSH
         test eax, (PB_FILL | PB_ORDER)
         jz 7f
         add r8d, dword ptr [rip + .Ls7]
@@ -1301,7 +1305,7 @@ HFUNC tb_hit, 16
         HIT_RUN B_ARROW_SOLID, 2
 13:     test r10d, PB_MOSAIC
         jz 15f
-        HIT_RUN B_PIXELATE, 2
+        HIT_RUN B_PIXELATE, 3
 15:     test r10d, PB_FILL
         jz 17f
         HIT_RUN B_FILL, 3

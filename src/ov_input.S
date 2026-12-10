@@ -338,7 +338,11 @@ HFUNC on_mouse_move, 32
         je .Lmm_refresh
         mov r8d, dword ptr [rip + O + OV_ACT + AN_TOOL]
         mov rdx, qword ptr [rip + O + OV_ACT + AN_PT]
-        lea eax, [r8 - T_PEN]
+        cmp r8d, T_MOSAIC
+        jne 1f
+        cmp dword ptr [rip + O + OV_ACT + AN_FILL], MOSAIC_BRUSH
+        je .Lmm_pen
+1:      lea eax, [r8 - T_PEN]
         cmp eax, T_MARKER - T_PEN
         jbe .Lmm_pen
         mov rcx, qword ptr [rdx]        /* pt[1] = constrain(pt[0], p, tool) */
@@ -849,7 +853,15 @@ FUNC on_lbutton_up
         call end_expand
         jmp .Llu_refresh
 .Llu_draw:
-        call end_draw
+        cmp dword ptr [rip + O + OV_ACT + AN_TOOL], T_MOSAIC
+        jne 1f
+        cmp dword ptr [rip + O + OV_ACT + AN_FILL], MOSAIC_BRUSH
+        jne 1f
+        cmp rbx, qword ptr [rip + O + OV_CUR]
+        je 1f
+        mov rcx, rbx
+        call on_mouse_move
+1:      call end_draw
         jmp .Llu_refresh
 .Llu_grab:
         cmp byte ptr [rip + O + OV_LDOWN], 0

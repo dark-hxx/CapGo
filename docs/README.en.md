@@ -25,7 +25,7 @@
 
 ## ✨ Features
 
-- **Capture and annotate** areas, windows and controls with curved arrows, text, mosaic and highlights, plus undo / redo.
+- **Capture and annotate** areas, windows and controls with curved arrows, text, rectangular or brush-applied pixelation, and highlights, plus undo / redo.
 - **Pin and scroll**: keep images or text on top, stitch scrolling captures, pick colors and measure with rulers or crosshairs.
 - **OCR and translation**: optional local text / table recognition and privacy masking, online text / image translation and optional offline translation.
 - **Record and customize**: MP4 / GIF with pause, audio and cursor settings, themes, hotkeys, a dedicated toolbar settings page with live preview, and a command-line interface.
