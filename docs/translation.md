@@ -161,6 +161,8 @@ $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 ## 可选离线翻译（第三阶段）
 
+手动安装英译简中时，下载[英译简中离线包](../packages/CapGo_offline_en-zh-CN_x64.zip)，解压到 `CapGo.exe` 所在目录，使 `translate-offline/bergamot.dll` 与 `translate-offline/en-zh-CN/` 位于程序旁。选择“离线翻译（Bergamot）”，源语言选英语，目标语言选简体中文，即可翻译。
+
 1. 翻译窗口选择“离线翻译（Bergamot）”。
 2. 明确选择不同的源语言和目标语言。简体中文与繁体中文之间使用系统字形映射，选好方向即可执行，不需要安装语言包；CLI 的该方向安装命令直接返回就绪。其他方向按下面的步骤安装。**不支持源语言自动检测**，不支持同语言转换。
 3. 点击“安装所需离线包”，等待下载与校验完成；过程可取消。安装需要网络和程序目录写权限，已完整校验的文件会保留，重试只补齐缺失/损坏文件。
