@@ -2,7 +2,7 @@
  * headings on the canvas, and rounded cards whose rows hold a label on the left and
  * its control on the right, a hairline between rows. Children and their input state
  * survive navigation. Coordinates are 96-DPI units apart from measured text. */
-enum { ROW_TITLE, ROW_HEAD, ROW_TEXT, ROW_ACTION, ROW_CHECK, ROW_RADIO, ROW_EDIT, ROW_COMBO, ROW_KEY, ROW_PROGRESS, ROW_TOOL_LIST, ROW_TOOL_PREVIEW, ROW_TOOL_TABS };
+enum { ROW_TITLE, ROW_HEAD, ROW_TEXT, ROW_ACTION, ROW_CHECK, ROW_RADIO, ROW_EDIT, ROW_EDIT_PASS, ROW_EDIT_MULTI, ROW_COMBO, ROW_KEY, ROW_PROGRESS, ROW_TOOL_LIST, ROW_TOOL_PREVIEW, ROW_TOOL_TABS, ROW_TR_LIST };
 _Static_assert(P_GLOBAL_LABEL + HK_COUNT < P_SAVE_LABEL, "global shortcut label IDs");
 static const int global_labels[HK_COUNT] = {
     [HK_CAPTURE] = S_H_CAPTURE, [HK_COPY] = S_H_COPY,    [HK_QUICK] = S_H_QUICK,   [HK_PIN] = S_H_PIN,
@@ -13,10 +13,15 @@ static const int global_labels[HK_COUNT] = {
 /* What a page paints beneath its controls, in page coordinates: made again with its layout. */
 #define DECK_CARDS 12
 #define DECK_LINES 40
-#define DECK_WELLS 6
+#define DECK_WELLS 12
+typedef struct {
+    RECT r;
+    int id;
+} DeckWell;
 static struct {
     int cards, lines, wells;
-    RECT card[DECK_CARDS], line[DECK_LINES], well[DECK_WELLS];
+    RECT card[DECK_CARDS], line[DECK_LINES];
+    DeckWell well[DECK_WELLS];
     RECT icon; /* About: the program's icon */
 } deck[PG_COUNT];
 
@@ -32,7 +37,7 @@ typedef struct {
 static HWND widget(Flow *f, int id, int kind, const WCHAR *text, int x, int y, int width, int height)
 {
     HWND h = GetDlgItem(f->page, id);
-    bool fresh = !h && f->create;
+    bool fresh = !h && (f->create || f->which == PG_TRANSLATE);
     int outer_height = height + (kind == ROW_COMBO ? dip(f->page, 220) : 0);
     if (fresh) {
         const WCHAR *cls = L"Static";
@@ -49,6 +54,14 @@ static HWND widget(Flow *f, int id, int kind, const WCHAR *text, int x, int y, i
         case ROW_EDIT:
             cls = L"Edit";
             flags |= WS_TABSTOP | ES_AUTOHSCROLL;
+            break;
+        case ROW_EDIT_PASS:
+            cls = L"Edit";
+            flags |= WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD;
+            break;
+        case ROW_EDIT_MULTI:
+            cls = L"Edit";
+            flags |= WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
             break;
         case ROW_COMBO:
             cls = L"ComboBox";
@@ -72,16 +85,21 @@ static HWND widget(Flow *f, int id, int kind, const WCHAR *text, int x, int y, i
             cls = L"CapGo.tooltabs";
             flags |= WS_TABSTOP;
             break;
+        case ROW_TR_LIST:
+            cls = L"CapGo.trlist";
+            flags |= WS_TABSTOP;
+            break;
         default:
             flags |= SS_NOPREFIX | (f->center ? SS_CENTER : 0);
-            if (id == IDC_INI_PATH || id == IDC_SAVE_LABEL)
+            if (id == IDC_INI_PATH || id == IDC_SAVE_LABEL || id == PREF_AGENT_PATH || id == PREF_TR_URL_RO ||
+                id == PREF_TR_ENDPOINT)
                 flags |= SS_PATHELLIPSIS | SS_NOTIFY;
             break;
         }
         h = CreateWindowExW(0, cls, text, flags, x, y, MAXI(1, width), outer_height, f->page, (HMENU)(INT_PTR)id,
                             S.inst, NULL);
         if (h && S.subclass) {
-            S.subclass(h, scroll_control, 1, kind != ROW_COMBO && kind != ROW_PROGRESS);
+            S.subclass(h, scroll_control, 1, kind != ROW_COMBO && kind != ROW_PROGRESS && kind != ROW_EDIT_MULTI);
             if (kind == ROW_COMBO) {
                 S.subclass(h, pref_combo_proc, 3, 0);
                 HWND cover = CreateWindowW(L"Static", NULL, WS_CHILD | WS_VISIBLE | WS_DISABLED,
@@ -96,17 +114,30 @@ static HWND widget(Flow *f, int id, int kind, const WCHAR *text, int x, int y, i
             if (kind == ROW_CHECK || kind == ROW_RADIO || kind == ROW_ACTION)
                 S.subclass(h, pref_button_proc, 2, 0);
         }
-        if (kind == ROW_EDIT)
-            SendMessageW(h, EM_SETLIMITTEXT, id == PREF_APPS_EDIT ? 255 : MAX_PATH - 1, 0);
+        if (kind == ROW_EDIT || kind == ROW_EDIT_PASS || kind == ROW_EDIT_MULTI) {
+            int limit = id == PREF_APPS_EDIT ? 255
+                      : id == TR_NAME        ? 95
+                      : id == TR_URL         ? 2047
+                      : id == TR_MODEL       ? 127
+                      : id == TR_HEADER      ? 127
+                      : id == TR_KEY         ? 511
+                      : id == TR_TIMEOUT     ? 3
+                      : id == TR_OPTIONS     ? 8191
+                                             : MAX_PATH - 1;
+            SendMessageW(h, EM_SETLIMITTEXT, limit, 0);
+            if (kind == ROW_EDIT_PASS)
+                SendMessageW(h, EM_SETPASSWORDCHAR, 0x25CF, 0);
+        }
     }
     if (!h)
         return NULL;
     SendMessageW(h, WM_SETFONT,
                  (WPARAM)(kind == ROW_TITLE  ? style.title
                           : kind == ROW_HEAD ? style.heading
+                          : (kind == ROW_EDIT_MULTI && style.mono) ? style.mono
                                              : style.body),
                  FALSE);
-    if (kind == ROW_EDIT)
+    if (kind == ROW_EDIT || kind == ROW_EDIT_PASS || kind == ROW_EDIT_MULTI)
         SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
     if (kind == ROW_COMBO) {
         SendMessageW(h, CB_SETITEMHEIGHT, 0, dip(h, 28));
@@ -225,6 +256,18 @@ static void line_switch(Flow *f, int id, const WCHAR *label, int hint)
     }
     f->y += h;
 }
+static void line_switch_icon(Flow *f, int id, int icon, const WCHAR *label)
+{
+    HWND p = f->page;
+    int y = row(f), side = dip(p, 28), gap = dip(p, 10), avail = MAXI(1, f->w - dip(p, 52));
+    int width = MAXI(1, avail - side - gap);
+    int h = MAXI(dip(p, 40), measured(f, label, width, style.body) + dip(p, 16));
+    HWND c = widget(f, id, ROW_CHECK, label, f->x, y, f->w + dip(p, 3), h);
+    look(c, LOOK_PLAIN);
+    if (c)
+        SetPropW(c, kRowIcon, (HANDLE)(INT_PTR)(icon + 1));
+    f->y += h;
+}
 /* Labels and controls use one grid. Long translations wrap without pushing the
  * value onto a different row. */
 static void line_pair(Flow *f, int label, int label_kind, const WCHAR *text, int id, int kind, const WCHAR *value)
@@ -290,7 +333,8 @@ static void line_path(Flow *f, int field, int apply, int browse)
     bool stacked = f->w < buttons + g + dip(p, 140);
     int input = stacked ? f->w : f->w - buttons - g, line = dip(p, 20);
     if (deck[f->which].wells < DECK_WELLS)
-        deck[f->which].well[deck[f->which].wells++] = (RECT){f->x, y + (h - bh) / 2, f->x + input, y + (h + bh) / 2};
+        deck[f->which].well[deck[f->which].wells++] =
+            (DeckWell){{f->x, y + (h - bh) / 2, f->x + input, y + (h + bh) / 2}, field};
     widget(f, field, ROW_EDIT, NULL, f->x + dip(p, 9), y + (h - line) / 2, MAXI(1, input - dip(p, 18)), line);
     int x = f->x + input + g;
     if (stacked) {
@@ -314,20 +358,196 @@ static void line_progress(Flow *f, int id)
 static void line_tool_list(Flow *f, int id, int count)
 {
     HWND p = f->page;
-    int y = row(f), h = count * dip(p, 38);
+    int y = row(f), h = count * toollist_row_height(p);
     widget(f, id, ROW_TOOL_LIST, NULL, f->x, y, f->w, h);
     f->y += h;
+}
+static void line_row_action(Flow *f, int text_id, const WCHAR *text, int tint, int btn_id, const WCHAR *btn_label,
+                            int btn_look)
+{
+    HWND p = f->page;
+    int gap = dip(p, 12), bw = action_width(f, btn_label), bh = button_height(f, btn_label, bw);
+    bool stacked = f->w < bw + gap + dip(p, 110);
+    int tw = stacked ? f->w : MAXI(1, f->w - bw - gap);
+    int lines = text_id == PREF_AGENT_PATH ? measured(f, L"Ag", tw, style.body) : measured(f, text, tw, style.body);
+    int y = row(f);
+    if (stacked) {
+        int th = lines + dip(p, 16);
+        HWND st = text_at(f, text_id, ROW_TEXT, text, f->x, tw, y, th, lines);
+        look(st, tint);
+        if (st) {
+            if (text)
+                SetWindowTextW(st, text);
+            ShowWindow(st, SW_SHOW);
+        }
+        int by = y + th + dip(p, 4);
+        HWND bt = widget(f, btn_id, ROW_ACTION, btn_label, f->x, by, bw, bh);
+        look(bt, btn_look);
+        if (bt) {
+            SetWindowTextW(bt, btn_label);
+            ShowWindow(bt, SW_SHOW);
+        }
+        f->y += th + dip(p, 4) + bh + dip(p, 10);
+    } else {
+        int h = MAXI(dip(p, 42), MAXI(lines, bh) + dip(p, 18));
+        HWND st = text_at(f, text_id, ROW_TEXT, text, f->x, tw, y, h, lines);
+        look(st, tint);
+        if (st) {
+            if (text)
+                SetWindowTextW(st, text);
+            ShowWindow(st, SW_SHOW);
+        }
+        HWND bt = widget(f, btn_id, ROW_ACTION, btn_label, f->x + f->w - bw, y + (h - bh) / 2, bw, bh);
+        look(bt, btn_look);
+        if (bt) {
+            SetWindowTextW(bt, btn_label);
+            ShowWindow(bt, SW_SHOW);
+        }
+        f->y += h;
+    }
+}
+static void line_edit_well(Flow *f, int label_id, const WCHAR *label, int edit_id, int edit_kind)
+{
+    HWND p = f->page;
+    int y = row(f), gap = dip(p, 12);
+    int max_field = edit_id == TR_TIMEOUT ? dip(p, 96) : dip(p, 320);
+    int field = MINI(f->w * 56 / 100, max_field);
+    int width = MAXI(1, f->w - field - gap);
+    int lines = measured(f, label, width, style.body);
+    int h = MAXI(dip(p, 44), lines + dip(p, 18)), control = dip(p, 30), line = dip(p, 20);
+    HWND lbl = widget(f, label_id, ROW_TEXT, label, f->x, y + (h - lines) / 2, width, lines + 1);
+    if (lbl)
+        ShowWindow(lbl, SW_SHOW);
+    int wx = f->x + f->w - field, wy = y + (h - control) / 2;
+    if (deck[f->which].wells < DECK_WELLS)
+        deck[f->which].well[deck[f->which].wells++] = (DeckWell){{wx, wy, wx + field, wy + control}, edit_id};
+    HWND ed = widget(f, edit_id, edit_kind, NULL, wx + dip(p, 9), y + (h - line) / 2, MAXI(1, field - dip(p, 18)), line);
+    if (ed)
+        ShowWindow(ed, SW_SHOW);
+    f->y += h;
+}
+static void line_multi_well(Flow *f, int edit_id, int height_dip)
+{
+    HWND p = f->page;
+    int y = row(f), pad = dip(p, 8), wh = dip(p, height_dip), h = wh + dip(p, 16);
+    int wy = y + dip(p, 8);
+    if (deck[f->which].wells < DECK_WELLS)
+        deck[f->which].well[deck[f->which].wells++] = (DeckWell){{f->x, wy, f->x + f->w, wy + wh}, edit_id};
+    HWND ed = widget(f, edit_id, ROW_EDIT_MULTI, NULL, f->x + pad, wy + pad, MAXI(1, f->w - 2 * pad),
+                     MAXI(1, wh - 2 * pad));
+    if (ed)
+        ShowWindow(ed, SW_SHOW);
+    f->y += h;
+}
+static void line_kv_text(Flow *f, int label_id, const WCHAR *label, int val_id, const WCHAR *val, int val_tint)
+{
+    HWND p = f->page;
+    int y = row(f), gap = dip(p, 12);
+    int val_w = MINI(f->w * 56 / 100, dip(p, 320));
+    int width = MAXI(1, f->w - val_w - gap);
+    int lines = measured(f, label, width, style.body);
+    int vlines = val_id == PREF_TR_URL_RO ? measured(f, L"Ag", val_w, style.body) : measured(f, val, val_w, style.body);
+    int h = MAXI(dip(p, 42), MAXI(lines, vlines) + dip(p, 18));
+    HWND lbl = widget(f, label_id, ROW_TEXT, label, f->x, y + (h - lines) / 2, width, lines + 1);
+    if (lbl)
+        ShowWindow(lbl, SW_SHOW);
+    HWND vh = widget(f, val_id, ROW_TEXT, val, f->x + f->w - val_w, y + (h - vlines) / 2, val_w, vlines + 1);
+    look(vh, val_tint);
+    if (vh) {
+        if (val)
+            SetWindowTextW(vh, val);
+        ShowWindow(vh, SW_SHOW);
+    }
+    f->y += h;
+}
+static void line_buttons_row(Flow *f, const int *ids, const WCHAR *const *labels, const int *looks, int count,
+                             int left_text_id, const WCHAR *left_text)
+{
+    HWND p = f->page;
+    int gap = dip(p, 8), y = row(f);
+    int bw[8], bh[8], total_bw = 0, max_bh = 0;
+    for (int i = 0; i < count; i++) {
+        bw[i] = action_width(f, labels[i]);
+        bh[i] = button_height(f, labels[i], bw[i]);
+        total_bw += bw[i] + (i ? gap : 0);
+        max_bh = MAXI(max_bh, bh[i]);
+    }
+    int cur_y = y + dip(p, 9);
+    if (left_text_id) {
+        bool stacked = f->w < total_bw + gap + dip(p, 110);
+        int tw = stacked ? f->w : MAXI(1, f->w - total_bw - gap);
+        int lines = measured(f, left_text, tw, style.body);
+        if (!stacked) {
+            int h = MAXI(dip(p, 44), MAXI(lines, max_bh) + dip(p, 18));
+            HWND st = text_at(f, left_text_id, ROW_TEXT, left_text, f->x, tw, y, h, lines);
+            look(st, LOOK_MUTED);
+            if (st) {
+                if (left_text)
+                    SetWindowTextW(st, left_text);
+                ShowWindow(st, SW_SHOW);
+            }
+            int x = f->x + f->w - total_bw;
+            for (int i = 0; i < count; i++) {
+                HWND bt = widget(f, ids[i], ROW_ACTION, labels[i], x, y + (h - bh[i]) / 2, bw[i], bh[i]);
+                look(bt, looks ? looks[i] : LOOK_PLAIN);
+                if (bt) {
+                    SetWindowTextW(bt, labels[i]);
+                    ShowWindow(bt, SW_SHOW);
+                }
+                x += bw[i] + gap;
+            }
+            f->y += h;
+            return;
+        }
+        int th = lines + dip(p, 16);
+        HWND st = text_at(f, left_text_id, ROW_TEXT, left_text, f->x, tw, y, th, lines);
+        look(st, LOOK_MUTED);
+        if (st) {
+            if (left_text)
+                SetWindowTextW(st, left_text);
+            ShowWindow(st, SW_SHOW);
+        }
+        cur_y = y + th;
+    }
+    int x = f->x, row_h = 0;
+    for (int i = 0; i < count; i++) {
+        if (x > f->x && x + bw[i] > f->x + f->w) {
+            cur_y += row_h + gap;
+            x = f->x;
+            row_h = 0;
+        }
+        HWND bt = widget(f, ids[i], ROW_ACTION, labels[i], x, cur_y, bw[i], bh[i]);
+        look(bt, looks ? looks[i] : LOOK_PLAIN);
+        if (bt) {
+            SetWindowTextW(bt, labels[i]);
+            ShowWindow(bt, SW_SHOW);
+        }
+        x += bw[i] + gap;
+        row_h = MAXI(row_h, bh[i]);
+    }
+    f->y = cur_y + row_h + dip(p, 9);
 }
 /* A quiet note under the card before it, on the canvas: status that comes and goes. */
 static void footnote(Flow *f, int id, int minimum)
 {
     HWND p = f->page;
     int x = f->left + dip(p, 16), w = MAXI(1, f->width - dip(p, 32));
-    f->y -= dip(p, 8);
     WCHAR text[512];
+    text[0] = 0;
     GetDlgItemTextW(p, id, text, COUNTOF(text));
+    if (minimum == 0 && !*text) {
+        HWND h = widget(f, id, ROW_TEXT, NULL, x, f->y, w, dip(p, 18));
+        look(h, LOOK_MUTED);
+        if (h)
+            ShowWindow(h, SW_HIDE);
+        return;
+    }
+    f->y -= dip(p, 8);
     int h = MAXI(dip(p, minimum), measured(f, text, w, style.body) + 1);
-    look(widget(f, id, ROW_TEXT, NULL, x, f->y, w, h), LOOK_MUTED);
+    HWND fh = widget(f, id, ROW_TEXT, NULL, x, f->y, w, h);
+    look(fh, LOOK_MUTED);
+    if (fh)
+        ShowWindow(fh, SW_SHOW);
     f->y += h + dip(p, 6);
 }
 /* A heading over a card, on the canvas: small, semibold and quiet. */
@@ -369,14 +589,15 @@ static int compose_page(int which, int width, bool create)
     f->create = create;
     f->measure_dc = GetDC(p);
     memset(&deck[which], 0, sizeof deck[which]);
-    int top_btn = which == PG_HOTKEYS ? PREF_TO_BUILTIN : which == PG_TOOLBAR ? IDC_DEFAULTS : 0;
-    const WCHAR *top_label = which == PG_HOTKEYS ? T(P_BUILTIN) : which == PG_TOOLBAR ? T(DEFAULTS) : NULL;
+    int top_btn = which == PG_HOTKEYS ? PREF_TO_BUILTIN : (which == PG_TOOLBAR || which == PG_AGENT) ? IDC_DEFAULTS : 0;
+    const WCHAR *top_label = which == PG_HOTKEYS ? T(P_BUILTIN) : (which == PG_TOOLBAR || which == PG_AGENT) ? T(DEFAULTS) : NULL;
     int jump = top_btn && f->width >= dip(p, 360)
                    ? (which == PG_HOTKEYS ? MINI(dip(p, 160), f->width / 2) : MINI(action_width(f, top_label), f->width / 2))
                    : 0;
     int title_width = jump ? f->width - jump - dip(p, 12) : f->width;
-    int lines = measured(f, g_tr[kTabLabels[which]], title_width, style.title);
-    widget(f, PREF_TITLE, ROW_TITLE, g_tr[kTabLabels[which]], f->left, f->y, title_width, lines + 2);
+    const WCHAR *page_title = (which == PG_TRANSLATE && S.tr_modal) ? T(TR_SERVICES_LABEL) : g_tr[kTabLabels[which]];
+    int lines = measured(f, page_title, title_width, style.title);
+    widget(f, PREF_TITLE, ROW_TITLE, page_title, f->left, f->y, title_width, lines + 2);
     int top_bh = jump ? (which == PG_HOTKEYS ? dip(p, 28) : button_height(f, top_label, jump)) : 0;
     if (jump)
         widget(f, top_btn, ROW_ACTION, top_label, f->left + f->width - jump, f->y + (lines - top_bh) / 2, jump, top_bh);
@@ -442,20 +663,20 @@ static int compose_page(int which, int width, bool create)
         line_switch(f, PREF_TOOL_FOLD, T(P_TOOL_FOLD), 0);
         card_close(f);
 
-        int th = dip(p, 34);
+        int th = dip(p, 36);
         widget(f, PREF_TOOL_TABS, ROW_TOOL_TABS, NULL, f->left, f->y, f->width, th);
         f->y += th + dip(p, 10);
 
         card_open(f);
-        int list_y = f->y, list_rows = f->rows, list_lines = deck[which].lines;
+        int list_y = f->y, list_rows = f->rows, list_lines = deck[which].lines, rh = toollist_row_height(p);
         if (S.toolbar_tab == 0) {
             line_tool_list(f, PREF_TOOL_LIST, T_LAST);
-            HWND other = widget(f, PREF_ACTION_LIST, ROW_TOOL_LIST, NULL, f->x, list_y, f->w, TB_ACT_COUNT * dip(p, 38));
+            HWND other = widget(f, PREF_ACTION_LIST, ROW_TOOL_LIST, NULL, f->x, list_y, f->w, TB_ACT_COUNT * rh);
             HWND active = GetDlgItem(p, PREF_TOOL_LIST);
             if (active) ShowWindow(active, SW_SHOW);
             if (other) ShowWindow(other, SW_HIDE);
         } else {
-            HWND other = widget(f, PREF_TOOL_LIST, ROW_TOOL_LIST, NULL, f->x, list_y, f->w, T_LAST * dip(p, 38));
+            HWND other = widget(f, PREF_TOOL_LIST, ROW_TOOL_LIST, NULL, f->x, list_y, f->w, T_LAST * rh);
             f->y = list_y;
             f->rows = list_rows;
             deck[which].lines = list_lines;
@@ -525,12 +746,204 @@ static int compose_page(int which, int width, bool create)
         line_path(f, PREF_APPS_EDIT, PREF_APPS_APPLY, 0);
         card_close(f);
         break;
-    case PG_TRANSLATE:
+    case PG_TRANSLATE: {
+        static const int tr_all_ids[] = {
+            PREF_TR_LBL_NAME, TR_NAME, PREF_TR_LBL_TYPE, PREF_TR_TYPE_VAL, PREF_TR_LBL_URL, TR_URL, PREF_TR_URL_RO,
+            PREF_TR_ENDPOINT, PREF_TR_LBL_MODEL, TR_MODEL, PREF_TR_LBL_AUTH, TR_AUTH, PREF_TR_LBL_HEADER, TR_HEADER,
+            PREF_TR_LBL_KEY, TR_KEY, PREF_TR_KEY_STATE, TR_CLEAR_KEY, PREF_TR_LBL_TIMEOUT, TR_TIMEOUT,
+            PREF_TR_ADV_TOGGLE, PREF_TR_OPT_HINT, TR_OPTIONS, PREF_TR_NOTICE,
+            TR_SAVE, TR_DEFAULT, TR_TEST, TR_DUPLICATE, TR_DELETE, PREF_TR_STATUS,
+            PREF_TR_LBL_SRC, PREF_TR_SRC, PREF_TR_LBL_DST, PREF_TR_DST, PREF_TR_KEYS,
+        };
+        for (int i = 0; i < COUNTOF(tr_all_ids); i++) {
+            HWND c = GetDlgItem(p, tr_all_ids[i]);
+            if (c)
+                ShowWindow(c, SW_HIDE);
+        }
+
+        head(f, T(TR_SERVICES_LABEL));
         card_open(f);
-        line_text(f, P_LABEL, T(TR_SETTINGS_HINT), 44, LOOK_PLAIN);
-        line_link(f, PREF_TRANSLATE, T(TR_SERVICES_LABEL));
+        {
+            int ly = row(f), lh = MAXI(1, S.tr_list_count) * dip(p, 50);
+            HWND l = widget(f, PREF_TR_LIST, ROW_TR_LIST, NULL, f->x, ly, f->w, lh);
+            if (l)
+                ShowWindow(l, SW_SHOW);
+            f->y += lh;
+            const int add_ids[] = {PREF_TR_ADD_CHAT, PREF_TR_ADD_HTTP};
+            const WCHAR *add_lbls[] = {T(TR_ADD_CHAT), T(TR_ADD_PROVIDER)};
+            line_buttons_row(f, add_ids, add_lbls, NULL, 2, 0, NULL);
+        }
         card_close(f);
+
+        head(f, T(TR_CONFIG_HEAD));
+        card_open(f);
+        if (S.tr_cur.type == TR_GOOGLE || S.tr_cur.id == TR_INDEX_ID) {
+            line_kv_text(f, PREF_TR_LBL_TYPE, T(TR_TYPE), PREF_TR_TYPE_VAL, S.tr_cur.name, LOOK_MUTED);
+            line_kv_text(f, PREF_TR_LBL_URL, T(TR_URL), PREF_TR_URL_RO, S.tr_cur.url, LOOK_MUTED);
+            {
+                int y = row(f), nh = measured(f, T(TR_SERVICE_NOTICE), f->w, style.body);
+                int h = MAXI(dip(p, 36), nh + dip(p, 16));
+                HWND nt = text_at(f, PREF_TR_NOTICE, ROW_TEXT, T(TR_SERVICE_NOTICE), f->x, f->w, y, h, nh);
+                look(nt, LOOK_MUTED);
+                if (nt) {
+                    SetWindowTextW(nt, T(TR_SERVICE_NOTICE));
+                    ShowWindow(nt, SW_SHOW);
+                }
+                f->y += h;
+            }
+            const int ids[] = {TR_DEFAULT, TR_TEST};
+            const WCHAR *lbls[] = {T(TR_DEFAULT), S.tr_testing ? T(TR_CANCEL) : T(TR_TEST_LABEL)};
+            const int looks[] = {LOOK_PRIMARY, LOOK_PLAIN};
+            line_buttons_row(f, ids, lbls, looks, 2, 0, NULL);
+        } else if (S.tr_cur.type == TR_OFFLINE) {
+            line_kv_text(f, PREF_TR_LBL_TYPE, T(TR_TYPE), PREF_TR_TYPE_VAL, T(TR_OFFLINE_NAME), LOOK_MUTED);
+            {
+                int y = row(f), nh = measured(f, T(TR_OFFLINE_NOTICE), f->w, style.body);
+                int h = MAXI(dip(p, 36), nh + dip(p, 16));
+                HWND nt = text_at(f, PREF_TR_NOTICE, ROW_TEXT, T(TR_OFFLINE_NOTICE), f->x, f->w, y, h, nh);
+                look(nt, LOOK_MUTED);
+                if (nt) {
+                    SetWindowTextW(nt, T(TR_OFFLINE_NOTICE));
+                    ShowWindow(nt, SW_SHOW);
+                }
+                f->y += h;
+            }
+            const int ids[] = {TR_DEFAULT, TR_TEST};
+            const WCHAR *lbls[] = {T(TR_DEFAULT), S.tr_testing ? T(TR_CANCEL) : T(TR_TEST_LABEL)};
+            const int looks[] = {LOOK_PRIMARY, LOOK_PLAIN};
+            line_buttons_row(f, ids, lbls, looks, 2, 0, NULL);
+        } else {
+            line_edit_well(f, PREF_TR_LBL_NAME, T(TR_NAME), TR_NAME, ROW_EDIT);
+            line_kv_text(f, PREF_TR_LBL_TYPE, T(TR_TYPE), PREF_TR_TYPE_VAL,
+                         tr_provider_name(S.tr_cur.type), LOOK_MUTED);
+            bool official = S.tr_cur.type >= TR_AZURE;
+            if (official)
+                line_kv_text(f, PREF_TR_LBL_URL, T(TR_URL), PREF_TR_URL_RO, S.tr_cur.url, LOOK_MUTED);
+            else
+                line_edit_well(f, PREF_TR_LBL_URL, T(TR_URL), TR_URL, ROW_EDIT);
+            if (S.tr_cur.type == TR_CHAT && S.tr_endpoint_preview[0]) {
+                int y = row(f);
+                int eh = measured(f, L"Ag", f->w, style.body);
+                int h = MAXI(dip(p, 32), eh + dip(p, 14));
+                HWND ep = text_at(f, PREF_TR_ENDPOINT, ROW_TEXT, S.tr_endpoint_preview, f->x, f->w, y, h, eh);
+                look(ep, LOOK_MUTED);
+                if (ep) {
+                    SetWindowTextW(ep, S.tr_endpoint_preview);
+                    ShowWindow(ep, SW_SHOW);
+                }
+                f->y += h;
+            }
+            if (S.tr_cur.type == TR_CHAT)
+                line_edit_well(f, PREF_TR_LBL_MODEL, T(TR_MODEL), TR_MODEL, ROW_EDIT);
+            if (official)
+                line_edit_well(f, PREF_TR_LBL_MODEL, S.tr_cur.type == TR_AZURE ? T(TR_REGION) : T(TR_APP_ID), TR_MODEL, ROW_EDIT);
+            else {
+                line_pair_text(f, PREF_TR_LBL_AUTH, T(TR_AUTH), TR_AUTH, ROW_COMBO);
+                HWND lbl = GetDlgItem(p, PREF_TR_LBL_AUTH), cb = GetDlgItem(p, TR_AUTH);
+                if (lbl) ShowWindow(lbl, SW_SHOW);
+                if (cb) ShowWindow(cb, SW_SHOW);
+            }
+            if (S.tr_cur.auth == TR_AUTH_HEADER)
+                line_edit_well(f, PREF_TR_LBL_HEADER, T(TR_HEADER), TR_HEADER, ROW_EDIT);
+            if (official || S.tr_cur.auth != TR_AUTH_NONE) {
+                line_edit_well(f, PREF_TR_LBL_KEY, T(TR_KEY), TR_KEY, ROW_EDIT_PASS);
+                if (S.tr_cur.secret[0])
+                    line_row_action(f, PREF_TR_KEY_STATE, S.tr_clear_key ? T(TR_KEY_WILL_CLEAR) : T(TR_KEY_SAVED_SHORT),
+                                    LOOK_MUTED, TR_CLEAR_KEY, S.tr_clear_key ? T(TR_KEEP_KEY_BTN) : T(TR_CLEAR_KEY),
+                                    S.tr_clear_key ? LOOK_PLAIN : LOOK_DANGER);
+            }
+            line_edit_well(f, PREF_TR_LBL_TIMEOUT, T(TR_TIMEOUT), TR_TIMEOUT, ROW_EDIT);
+            if (!official) {
+                int y = row(f), ah = MAXI(dip(p, 42), measured(f, T(TR_ADV_OPTIONS), MAXI(1, f->w - dip(p, 22)), style.body) + dip(p, 16));
+                HWND adv = widget(f, PREF_TR_ADV_TOGGLE, ROW_ACTION, T(TR_ADV_OPTIONS), f->x, y, f->w, ah);
+                look(adv, LOOK_DISCLOSE);
+                if (adv) {
+                    SetPropW(adv, kExpanded, (HANDLE)(INT_PTR)(S.tr_adv_open ? 1 : 0));
+                    ShowWindow(adv, SW_SHOW);
+                }
+                f->y += ah;
+            }
+            if (!official && S.tr_adv_open) {
+                if (S.tr_cur.type == TR_HTTP)
+                    line_edit_well(f, PREF_TR_LBL_MODEL, T(TR_MODEL), TR_MODEL, ROW_EDIT);
+                {
+                    int y = row(f), oh = measured(f, T(TR_OPTIONS_HINT), f->w, style.body);
+                    int h = MAXI(dip(p, 32), oh + dip(p, 14));
+                    HWND ht = text_at(f, PREF_TR_OPT_HINT, ROW_TEXT, T(TR_OPTIONS_HINT), f->x, f->w, y, h, oh);
+                    look(ht, LOOK_MUTED);
+                    if (ht) {
+                        SetWindowTextW(ht, T(TR_OPTIONS_HINT));
+                        ShowWindow(ht, SW_SHOW);
+                    }
+                    f->y += h;
+                }
+                line_multi_well(f, TR_OPTIONS, 136);
+            }
+            int ids[5] = {TR_SAVE, TR_DEFAULT, TR_TEST, TR_DUPLICATE, TR_DELETE};
+            const WCHAR *lbls[5] = {T(TR_SAVE), T(TR_DEFAULT), S.tr_testing ? T(TR_CANCEL) : T(TR_TEST_LABEL),
+                                    T(TR_DUPLICATE), T(TR_DELETE)};
+            int looks[5] = {LOOK_PRIMARY, LOOK_PLAIN, LOOK_PLAIN, LOOK_PLAIN, LOOK_DANGER};
+            int n = (!S.tr_is_draft && S.tr_cur.id > 0) ? 5 : 4;
+            line_buttons_row(f, ids, lbls, looks, n, 0, NULL);
+        }
+        card_close(f);
+        footnote(f, PREF_TR_STATUS, 0);
+
+        if (!S.tr_modal) {
+            head(f, T(TR_LANG_HEAD));
+            card_open(f);
+            line_pair_text(f, PREF_TR_LBL_SRC, T(TR_SRC_LANG), PREF_TR_SRC, ROW_COMBO);
+            line_pair_text(f, PREF_TR_LBL_DST, T(TR_DST_LANG), PREF_TR_DST, ROW_COMBO);
+            line_link(f, PREF_TR_KEYS, T(TR_KEYS_LINK));
+            {
+                const int lang_ids[] = {PREF_TR_LBL_SRC, PREF_TR_SRC, PREF_TR_LBL_DST, PREF_TR_DST, PREF_TR_KEYS};
+                for (int i = 0; i < COUNTOF(lang_ids); i++) {
+                    HWND c = GetDlgItem(p, lang_ids[i]);
+                    if (c)
+                        ShowWindow(c, SW_SHOW);
+                }
+            }
+            card_close(f);
+        }
         break;
+    }
+    case PG_AGENT: {
+        static const int ag_icons[6] = {
+            IC_AG_AGENTS, IC_AG_CLAUDE, IC_AG_CURSOR, IC_AG_AGY, IC_AG_CODEX, IC_AG_GROK,
+        };
+        const WCHAR *ag_labels[6] = {
+            T(AG_SKILL_UNIVERSAL),
+            L"Claude Code (.claude)",
+            L"Cursor (.cursor)",
+            L"Antigravity (agy \x00B7 .gemini/config)",
+            L"Codex (.codex)",
+            L"Grok (.grok)",
+        };
+        head(f, T(AG_PERM_HEAD));
+        card_open(f);
+        line_switch(f, IDC_CLI_CAPTURE, T(C_CLI_CAPTURE), S_C_CLI_CAPTURE_NOTE);
+        card_close(f);
+        head(f, T(AG_CLI_HEAD));
+        card_open(f);
+        line_row_action(f, PREF_AGENT_PATH_STATE, S.agent_path_state, LOOK_PLAIN, PREF_AGENT_PATH_BTN,
+                        S.agent_in_path ? T(AG_PATH_REMOVE) : T(AG_PATH_ADD),
+                        S.agent_in_path ? LOOK_PLAIN : LOOK_PRIMARY);
+        line_row_action(f, PREF_AGENT_PATH, S.agent_cli_path, LOOK_MUTED, PREF_AGENT_COPY_TEST, T(AG_COPY_TEST),
+                        LOOK_PLAIN);
+        card_close(f);
+        head_help(f, T(AG_SKILL_HEAD), S_AG_SKILL_HINT);
+        card_open(f);
+        for (int i = 0; i < 6; i++)
+            line_switch_icon(f, PREF_AG_SKILL_BASE + i, ag_icons[i], ag_labels[i]);
+        {
+            const int ids[] = {PREF_AGENT_COPY_NPX, PREF_AGENT_INSTALL_ALL};
+            const WCHAR *lbls[] = {T(AG_COPY_NPX), T(AG_INSTALL_ALL)};
+            line_buttons_row(f, ids, lbls, NULL, 2, PREF_AGENT_SKILL_SUMMARY, S.agent_skill_summary);
+        }
+        card_close(f);
+        footnote(f, PREF_AGENT_STATUS, 0);
+        break;
+    }
     case PG_OCR:
         card_open(f);
         line_text_help(f, IDC_O_STATE, S.ocr_state, 44, S_O_HINT);
@@ -546,41 +959,39 @@ static int compose_page(int which, int width, bool create)
         card_close(f);
         footnote(f, IDC_O_STATUS, 40);
         break;
-    case PG_UPDATE: {
-        WCHAR version[128];
-        wsprintfW(version, T(U_VERSION), CAPGO_VERSION);
-        card_open(f);
-        line_text_help(f, IDC_U_VERSION, version, 44, S.portable ? S_P_UPDATE_PORTABLE : S_U_HINT);
-        if (!S.portable) {
-            line_buttons(f, IDC_U_CHECK, T(U_CHECK_BTN), IDC_U_INSTALL, T(U_INSTALL_BTN));
-            line_switch(f, IDC_U_AUTO, T(U_AUTO), 0);
-        }
-        card_close(f);
-        if (!S.portable)
-            footnote(f, IDC_U_STATUS, 40);
-        break;
-    }
     case PG_ABOUT: {
         card_open(f);
         f->center = true;
         int icon = dip(p, 64);
-        f->y += dip(p, 24);
+        f->y += dip(p, 18);
         deck[which].icon = (RECT){f->left + (f->width - icon) / 2, f->y, f->left + (f->width + icon) / 2, f->y + icon};
-        f->y += icon + dip(p, 14);
+        f->y += icon + dip(p, 12);
         about_line(f, IDC_VERSION, ROW_HEAD, NULL, LOOK_PLAIN);
         about_line(f, IDC_TAGLINE, ROW_TEXT, T(TAGLINE), LOOK_PLAIN);
         about_line(f, IDC_LICENSE, ROW_TEXT, T(A_LICENSE), LOOK_MUTED);
         int a = action_width(f, T(P_GITHUB)), bh = button_height(f, T(P_GITHUB), a);
         f->y += dip(p, 8);
         widget(f, IDC_PROJECT, ROW_ACTION, T(P_GITHUB), f->left + (f->width - a) / 2, f->y, a, bh);
-        f->y += bh + dip(p, 24);
+        f->y += bh + dip(p, 18);
         f->center = false;
         card_close(f);
+
+        head(f, T(TAB_UPDATE));
+        WCHAR version[128];
+        wsprintfW(version, T(U_VERSION), CAPGO_VERSION);
+        card_open(f);
+        line_text_help(f, IDC_U_VERSION, version, 40, S.portable ? S_P_UPDATE_PORTABLE : S_U_HINT);
+        if (!S.portable) {
+            line_buttons(f, IDC_U_CHECK, T(U_CHECK_BTN), IDC_U_INSTALL, T(U_INSTALL_BTN));
+            line_switch(f, IDC_U_AUTO, T(U_AUTO), 0);
+        }
+        card_close(f);
+        if (!S.portable)
+            footnote(f, IDC_U_STATUS, 0);
         break;
     }
     }
-    if (which != PG_ABOUT && which != PG_OCR && which != PG_TRANSLATE && which != PG_TOOLBAR &&
-        !(which == PG_UPDATE && S.portable)) {
+    if (which != PG_ABOUT && which != PG_OCR && which != PG_TRANSLATE && which != PG_TOOLBAR && which != PG_AGENT) {
         f->y += dip(p, 6);
         int a = action_width(f, T(DEFAULTS)), bh = button_height(f, T(DEFAULTS), a);
         widget(f, IDC_DEFAULTS, ROW_ACTION, T(DEFAULTS), f->left, f->y, a, bh);
@@ -658,10 +1069,9 @@ static void paint_deck(HWND page, HDC dc)
             px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, 0.f, style.line);
     }
     for (int k = 0; k < deck[which].wells; k++) {
-        RECT l = deck[which].well[k];
-        if (!IntersectRect(&r, &l, &clip) || !IsWindowVisible(GetDlgItem(page, which == PG_HOTKEYS ? PREF_APPS_EDIT
-                                                                         : which == PG_RECORD ? IDC_REC_DIR
-                                                                                              : IDC_SAVE_DIR)))
+        RECT l = deck[which].well[k].r;
+        HWND eh = GetDlgItem(page, deck[which].well[k].id);
+        if (!IntersectRect(&r, &l, &clip) || !eh || !IsWindowVisible(eh))
             continue;
         if (style.high)
             px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, well, style.ink);

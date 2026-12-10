@@ -24,7 +24,8 @@ bool settings_read_toolbar_actions(ToolbarLayout *layout, uint64_t packed);
 bool settings_read_toolbar_more(ToolbarLayout *layout, uint64_t packed);
 bool settings_set_switch(Config *cfg, int id, bool on);
 
-int settings_main(HINSTANCE inst, const WCHAR *page); /* `CapGo.exe --settings [update|ocr]` */
+int settings_main(HINSTANCE inst, const WCHAR *page); /* `CapGo.exe --settings [update|ocr|translate|...]` */
 /* main.c, in the background program: open that window; page: NULL, "update" or "ocr". */
 bool settings_open(const WCHAR *page);
+void settings_translate_manage(HWND owner); /* modal themed Translation Services manager */
 int shortcuts_main(HINSTANCE inst); /* `CapGo.exe --shortcuts`: the short shortcut list */

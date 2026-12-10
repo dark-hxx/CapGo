@@ -35,6 +35,7 @@
 - 内置 Google 和 B 站 Index，可配置微软 Azure、有道智云、百度、Chat Completions 或 HTTP JSON。截图只向选定服务发送识别文字。
 - PP-OCR 可校正斜排文字并按原角度绘制译文，竖排按列阅读。图片翻译保留 OCR 坐标和原图，支持原图 / 译图切换、复制译文 / 图片、贴图与保存；排版不完整时禁止导出截断译图。
 - 离线简繁转换直接使用 Windows 字形映射；其他离线方向使用按需安装的 Bergamot 引擎和语言包。
+- 可在 **首选项 → 翻译** 或翻译窗口弹窗管理服务、默认语言与快捷键。原文在手动提交后发送，失败不自动切换服务。
 - 服务密钥使用当前 Windows 用户的 DPAPI 加密保存。详细配置见 [翻译说明](docs/translation.md) 和 [段落模型说明](docs/line2para.md)。
 
 ## 🎬 录屏
@@ -52,13 +53,18 @@
 ## ⚙️ 首选项与命令行
 
 - 八种界面语言，明亮 / 深色 / 跟随系统主题，托盘常驻与可配置全局快捷键。
-- 可设置保存目录、文件命名、自动保存、开机启动，以及全屏或指定程序的快捷键让出规则。
-- 支持安装版、便携版与可选 OCR 包；应用更新指向 [CapGo 仓库](https://github.com/dark-hxx/CapGo)。
-- CLI 支持截图、贴图、取色、标尺、OCR、翻译、设置、状态、更新与退出，部分命令支持 JSON 输出。
+- 可设置保存目录、文件命名、自动保存、开机启动、命令行无交互截屏开关，以及全屏或指定程序的快捷键让出规则。
+- 支持安装版、便携版与可选 OCR 包；首选项将「关于」与「更新」合并于同一页面，应用更新指向 [CapGo 仓库](https://github.com/dark-hxx/CapGo)。
+- 首选项新增独立 **AI Agent** 设置页：支持一键将 `CapGo.com` 加入用户 `PATH`、管理「允许命令行无交互采集」开关，并内置 `SKILL.md` 一键可选安装到 `.agents`、Claude Code、Cursor、Antigravity (`agy`)、Codex 与 Grok 全局目录（不依赖 Node.js）。
+- 面向 AI Agent 与脚本的命令行接口：支持全部子命令 `--help`、`--json` 结构化输出、`--once` 用完即退、`--timeout` 等待超时、显示器与可见窗口枚举（`monitors` / `windows`）、窗口/显示器/等比缩放/临时目录截屏（`capture`）、无头本地 OCR 与行坐标输出（`ocr`）、自动隐私打码（`privacy` / `capture --privacy`）、批量图像标注与文字叠加（`annotate`）、同步/异步录屏与 GIF（`record`）、自动滚动长截图（`scroll`）、剪贴板检查与导出（`clipboard`）、贴图生命周期管理（`pin --list` / `--close` / `--pos`）和单次等待取色（`pick --wait`）。
+- 命令行自动长截图向固定目标发送滚轮消息，不移动真实鼠标或激活窗口；目标变化、拼接丢失或没有超出首屏的内容时明确失败。部分 UWP / 自绘控件不支持此方式，Skill 不会回退到全局鼠标输入。
+- 提供标准 Agent Skill（`skills/capgo/SKILL.md`），可通过 **首选项 → AI Agent** 离线一键安装或 `npx skills add dark-hxx/CapGo -g` 安装；完整接口说明见 [Agent 与命令行指南](docs/agent-cli.md)。
 
 ```powershell
-.\build\CapGo.com help
-.\build\CapGo.com capture --rect 0,0,800,600 --out capture.png
+.\build\CapGo.com status --json
+.\build\CapGo.com windows --json
+.\build\CapGo.com capture --window active --temp --max-width 1600 --once --json
+.\build\CapGo.com ocr --image shot.png --json
 .\build\CapGo.com translate --text "Hello" --to zh-CN --json
 ```
 

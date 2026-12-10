@@ -1475,6 +1475,7 @@ ENDF
 
 /* void copy_color(void): the color under the cursor as text */
 #define CC_TEXT 48                      /* WCHAR[32] */
+#define CC_RGB  112                     /* uint32_t */
 FUNC copy_color
         ALLOC 120
         ENDPROLOG
@@ -1483,6 +1484,7 @@ FUNC copy_color
         mov edx, dword ptr OV(OV_CUR + PT_X)
         mov r8d, dword ptr OV(OV_CUR + PT_Y)
         call shot_pixel
+        mov dword ptr [rsp + CC_RGB], eax
         lea rcx, [rsp + CC_TEXT]
         cmp byte ptr OV(OV_HEX), 0
         je .Lcc_dec
@@ -1516,10 +1518,21 @@ FUNC copy_color
         mov rcx, qword ptr OV(OV_DAEMON)
         lea rdx, [rsp + CC_TEXT]
         call clip_put_text
+        mov ecx, dword ptr [rsp + CC_RGB]
+        mov edx, dword ptr OV(OV_SHOT + SHOT_VX)
+        add edx, dword ptr OV(OV_CUR + PT_X)
+        mov r8d, dword ptr OV(OV_SHOT + SHOT_VY)
+        add r8d, dword ptr OV(OV_CUR + PT_Y)
+        call pick_picked
+        test eax, eax
+        jnz .Lcc_pick_end
         xor ecx, ecx                    /* MB_OK */
         API MessageBeep
         add rsp, 120
         jmp refresh
+.Lcc_pick_end:
+        add rsp, 120
+        jmp ov_cancel
 ENDF
 
 /* void ruler_copy(void): the measurement as text; the ruler stays open. */

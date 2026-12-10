@@ -21,6 +21,7 @@
 enum { CM_COPY = 1, CM_SAVE, CM_OCR, CM_RESET, CM_TOP_ALL, CM_TOP, CM_CLOSE, CM_CLOSE_ALL, CM_SETTINGS };
 
 typedef struct Pin {
+    int id;
     HWND hwnd; /* NULL: the window is gone, a save still holds the picture */
     Img img;
     float zoom;
@@ -46,6 +47,7 @@ static struct {
     HWND daemon;
     Pin *list;
     int count;
+    int next_id;
     bool top_all; /* the setting: every pin above other windows */
 } P;
 
@@ -586,12 +588,12 @@ bool pin_init(HINSTANCE inst, HWND daemon)
     return RegisterClassW(&wc) != 0;
 }
 
-bool pin_add(Img *img, int x, int y, bool at_cursor)
+int pin_add_id(Img *img, int x, int y, bool at_cursor, RECT *out_rc)
 {
     Pin *p = mem_alloc(sizeof *p);
     if (!p) {
         img_destroy(img);
-        return false;
+        return 0;
     }
     p->img = *img;
     memset(img, 0, sizeof *img);
@@ -618,8 +620,9 @@ bool pin_add(Img *img, int x, int y, bool at_cursor)
                               h, NULL, NULL, P.inst, p);
     if (!hw) {
         pin_free(p);
-        return false;
+        return 0;
     }
+    p->id = ++P.next_id;
     p->next = P.list;
     P.list = p;
     P.count++;
@@ -633,7 +636,53 @@ bool pin_add(Img *img, int x, int y, bool at_cursor)
     SetWindowPos(hw, P.top_all ? HWND_TOPMOST : HWND_TOP, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
     pin_reveal(p, p->next);
     SetForegroundWindow(hw);
-    return true;
+    if (out_rc)
+        SetRect(out_rc, x, y, x + w, y + h);
+    return p->id;
+}
+
+bool pin_add(Img *img, int x, int y, bool at_cursor)
+{
+    return pin_add_id(img, x, y, at_cursor, NULL) != 0;
+}
+
+bool pin_close_id(int id)
+{
+    for (Pin *p = P.list; p; p = p->next)
+        if (p->id == id) {
+            DestroyWindow(p->hwnd);
+            return true;
+        }
+    return false;
+}
+
+void pin_list(bool json, Str *out)
+{
+    if (json)
+        str_add(out, L"{\"ok\":true,\"pins\":[");
+    bool first = true;
+    for (Pin *p = P.list; p; p = p->next) {
+        RECT r = {0};
+        GetWindowRect(p->hwnd, &r);
+        bool vis = IsWindowVisible(p->hwnd) != 0;
+        int pct = (int)(p->zoom * 100.0f + 0.5f);
+        if (json) {
+            if (!first)
+                str_add(out, L",");
+            str_addf(out,
+                     L"{\"id\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"visible\":%s,\"zoom\":%d.%02d}",
+                     p->id, (int)r.left, (int)r.top, (int)(r.right - r.left), (int)(r.bottom - r.top),
+                     vis ? L"true" : L"false", pct / 100, pct % 100);
+        } else {
+            str_addf(out, L"#%d\t%dx%d at (%d,%d)\t%d%%%s\n", p->id, (int)(r.right - r.left),
+                     (int)(r.bottom - r.top), (int)r.left, (int)r.top, pct, vis ? L"" : L" [hidden]");
+        }
+        first = false;
+    }
+    if (json)
+        str_add(out, L"]}\n");
+    else if (first)
+        str_addf(out, L"%s: 0\n", T(ST_PINS));
 }
 
 void pin_also_save(int x, int y) /* pin_add puts the newest first */

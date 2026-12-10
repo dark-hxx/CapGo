@@ -11,210 +11,210 @@ X(HELP,
   "：又快又轻的截图工具\n"
   "\n"
   "  CapGo                     启动（已启动就看状态）\n"
-  "  CapGo capture             开始截图，和按 F1 一样\n"
-  "  CapGo capture --full --out a.png        整个屏幕存成文件\n"
-  "  CapGo capture --rect 0,0,800,600        截这块区域到剪贴板\n"
-  "  CapGo capture --wait --out 文件夹\\      选一块区域存进文件夹，选完才返回\n"
-  "  CapGo capture --wait --once             未在运行时：截完图就退出\n"
-  "  CapGo pin [图片]          贴到屏幕，不给图片就贴剪贴板\n"
-  "  CapGo pick                打开取色器，单击复制颜色（可连续取色）\n"
-  "  CapGo ruler               打开屏幕标尺，拖两点量距离、尺寸和角度\n"
-  "  CapGo ruler --edge        显示边缘刻度尺，加 --hide 隐藏\n"
-  "  CapGo ocr                 框选一块区域识别文字，加 --copy 直接复制\n"
+  "  CapGo monitors            列出显示器及其坐标与缩放\n"
+  "  CapGo windows [--filter 词] 列出可见窗口及句柄\n"
+  "  CapGo capture             开始截图（支持 --full/--window/--rect/--wait/--temp/--out/--max-width/--privacy）\n"
+  "  CapGo ocr                 识别文字（支持 --image/--window/--rect/--full/--wait/--tab）\n"
+  "  CapGo privacy             隐私自动打码（--image/--full/--window/--rect/--wait/--whole-line/--blur）\n"
+  "  CapGo record              屏幕录制 MP4/GIF（--duration 或 --start/--status/--stop）\n"
+  "  CapGo annotate            图片自动标注与文字叠加（--image --spec/--ops/--stdin --out）\n"
+  "  CapGo scroll              自动滚动长截图（--window/--rect/--full --steps --out）\n"
+  "  CapGo clipboard           读取或导出剪贴板图片/文字（--save / --temp / --text）\n"
+  "  CapGo pin [图片]          贴到屏幕（支持 --pos / --list / --close）\n"
+  "  CapGo pick                打开取色器（加 --wait 取一次颜色即返回）\n"
+  "  CapGo ruler               打开屏幕标尺（加 --edge / --hide）\n"
   "  CapGo settings            打开首选项\n"
-  "  CapGo update              检查更新，加 --install 直接装上新版本\n"
+  "  CapGo update              检查更新（加 --install 安装新版本）\n"
   "  CapGo status              看状态\n"
   "  CapGo quit                退出\n"
   "\n"
   "小提示：\n"
-  "  capture 还能加 --clip（复制）、--pin（贴图），可以一起用；--out 也可以给文件夹\n"
-  "  start 可以临时换热键：--hotkey Ctrl+Alt+A（另有 --pin-hotkey、--toggle-hotkey、--record-hotkey）\n"
-  "  start --gdi 用省内存的截屏方式，--dxgi 换回最快的\n"
-  "  任何命令加 --json，输出给程序读\n"
+  "  任意命令加 --help 查看详细用法；非持久化命令可加 --once 用完即退出\n"
+  "  任何命令加 --json 输出纯 JSON；交互 --wait 命令可加 --timeout <秒>\n"
   "\n"
-  "退出码：0 成功，1 失败，2 参数不对，3 没在运行，4 没东西可贴，5 热键被占用，6 截图取消了\n",
+  "退出码：0 成功，1 失败，2 参数不对，3 没在运行，4 无可用内容，5 热键被占用，6 已取消，7 超时，8 已禁止无交互截屏\n",
 
   "：又快又輕的截圖工具\n"
   "\n"
   "  CapGo                     啟動（已啟動就看狀態）\n"
-  "  CapGo capture             開始截圖，和按 F1 一樣\n"
-  "  CapGo capture --full --out a.png        整個螢幕存成檔案\n"
-  "  CapGo capture --rect 0,0,800,600        截這塊區域到剪貼簿\n"
-  "  CapGo capture --wait --out 資料夾\\      選一塊區域存進資料夾，選完才返回\n"
-  "  CapGo capture --wait --once             未在執行時：截完圖就結束\n"
-  "  CapGo pin [圖片]          貼到螢幕，不給圖片就貼剪貼簿\n"
-  "  CapGo pick                開啟取色器，按一下複製顏色（可連續取色）\n"
-  "  CapGo ruler               開啟螢幕標尺，拖兩點量距離、尺寸和角度\n"
-  "  CapGo ruler --edge        顯示邊緣刻度尺，加 --hide 隱藏\n"
-  "  CapGo ocr                 框選一塊區域辨識文字，加 --copy 直接複製\n"
+  "  CapGo monitors            列出顯示器及其座標與縮放\n"
+  "  CapGo windows [--filter 詞] 列出可見視窗及控制代碼\n"
+  "  CapGo capture             開始截圖（支援 --full/--window/--rect/--wait/--temp/--out/--max-width/--privacy）\n"
+  "  CapGo ocr                 辨識文字（支援 --image/--window/--rect/--full/--wait/--tab）\n"
+  "  CapGo privacy             隱私自動打碼（--image/--full/--window/--rect/--wait/--whole-line/--blur）\n"
+  "  CapGo record              螢幕錄影 MP4/GIF（--duration 或 --start/--status/--stop）\n"
+  "  CapGo annotate            圖片自動標註與文字疊加（--image --spec/--ops/--stdin --out）\n"
+  "  CapGo scroll              自動捲動長截圖（--window/--rect/--full --steps --out）\n"
+  "  CapGo clipboard           讀取或匯出剪貼簿圖片/文字（--save / --temp / --text）\n"
+  "  CapGo pin [圖片]          貼到螢幕（支援 --pos / --list / --close）\n"
+  "  CapGo pick                開啟取色器（加 --wait 取一次顏色即返回）\n"
+  "  CapGo ruler               開啟螢幕標尺（加 --edge / --hide）\n"
   "  CapGo settings            開啟偏好設定\n"
-  "  CapGo update              檢查更新，加 --install 直接裝上新版本\n"
+  "  CapGo update              檢查更新（加 --install 安裝新版本）\n"
   "  CapGo status              看狀態\n"
   "  CapGo quit                結束\n"
   "\n"
   "小提示：\n"
-  "  capture 還能加 --clip（複製）、--pin（貼圖），可以一起用；--out 也可以給資料夾\n"
-  "  start 可以臨時換快速鍵：--hotkey Ctrl+Alt+A（另有 --pin-hotkey、--toggle-hotkey、--record-hotkey）\n"
-  "  start --gdi 用省記憶體的截圖方式，--dxgi 換回最快的\n"
-  "  任何指令加 --json，輸出給程式讀\n"
+  "  任意指令加 --help 查看詳細用法；單次命令可加 --once 用完即結束\n"
+  "  任何指令加 --json 輸出純 JSON；互動 --wait 指令可加 --timeout <秒>\n"
   "\n"
-  "結束代碼：0 成功，1 失敗，2 參數不對，3 沒在執行，4 沒東西可貼，5 快速鍵被佔用，6 截圖取消了\n",
+  "結束代碼：0 成功，1 失敗，2 參數不對，3 沒在執行，4 無可用內容，5 快速鍵被佔用，6 已取消，7 逾時，8 已禁止無互動截圖\n",
 
   ": fast, light screenshots\n"
   "\n"
-  "  CapGo                     start (shows the status if already running)\n"
-  "  CapGo capture             start a capture, like pressing F1\n"
-  "  CapGo capture --full --out a.png        save the whole screen to a file\n"
-  "  CapGo capture --rect 0,0,800,600        copy that area to the clipboard\n"
-  "  CapGo capture --wait --out folder\\      select an area into that folder; returns when done\n"
-  "  CapGo capture --wait --once             if not running yet: quits when it is done\n"
-  "  CapGo pin [image]         pin an image, or the clipboard without one\n"
-  "  CapGo pick                open the color picker; click to copy (stays open)\n"
-  "  CapGo ruler               open the screen ruler; drag between two points to measure\n"
-  "  CapGo ruler --edge        show the edge ruler; add --hide to hide it\n"
-  "  CapGo ocr                 select an area and read its text; --copy copies it at once\n"
+  "  CapGo                     start (shows status if already running)\n"
+  "  CapGo monitors            list displays, geometry and DPI scale\n"
+  "  CapGo windows [--filter w] list visible windows and handles\n"
+  "  CapGo capture             capture screen/window/region (--full/--window/--rect/--wait/--temp/--out/--privacy)\n"
+  "  CapGo ocr                 recognize text (--image/--window/--rect/--full/--wait/--tab)\n"
+  "  CapGo privacy             privacy redaction (--image/--full/--window/--rect/--wait/--whole-line/--blur)\n"
+  "  CapGo record              record MP4/GIF (--duration or --start/--status/--stop)\n"
+  "  CapGo annotate            batch image annotation & text (--image --spec/--ops/--stdin --out)\n"
+  "  CapGo scroll              auto-scroll long capture (--window/--rect/--full --steps --out)\n"
+  "  CapGo clipboard           inspect or export clipboard (--save / --temp / --text)\n"
+  "  CapGo pin [image]         pin image or clipboard (--pos / --list / --close)\n"
+  "  CapGo pick                open color picker (--wait returns one picked color)\n"
+  "  CapGo ruler               open screen ruler (--edge / --hide)\n"
   "  CapGo settings            open Settings\n"
-  "  CapGo update              check for updates; --install installs the new version\n"
-  "  CapGo status              show the status\n"
+  "  CapGo update              check updates (--install installs the latest)\n"
+  "  CapGo status              show status\n"
   "  CapGo quit                quit\n"
   "\n"
   "Tips:\n"
-  "  capture also takes --clip (copy) and --pin (pin), together if you like; --out also takes a folder\n"
-  "  start can set hotkeys for this run: --hotkey Ctrl+Alt+A (also --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
-  "  start --gdi uses the low-memory capture mode, --dxgi goes back to the fastest\n"
-  "  add --json to any command for output a program can read\n"
+  "  Run `CapGo <command> --help` for full options; add --once to auto-exit when done\n"
+  "  Add --json for structured JSON output; --wait commands accept --timeout <seconds>\n"
   "\n"
-  "Exit codes: 0 ok, 1 failed, 2 bad arguments, 3 not running, 4 nothing to pin, 5 hotkey in use, 6 cancelled\n",
+  "Exit codes: 0 ok, 1 failed, 2 bad args, 3 not running, 4 empty/nothing, 5 hotkey in use, 6 cancelled, 7 timeout, 8 forbidden\n",
 
   "：軽くて速いスクリーンショットツール\n"
   "\n"
   "  CapGo                     起動（起動済みなら状態を表示）\n"
-  "  CapGo capture             キャプチャ開始（F1 と同じ）\n"
-  "  CapGo capture --full --out a.png        画面全体をファイルに保存\n"
-  "  CapGo capture --rect 0,0,800,600        この範囲をクリップボードにコピー\n"
-  "  CapGo capture --wait --out フォルダー\\  範囲を選んでフォルダーに保存、終わってから戻る\n"
-  "  CapGo capture --wait --once             起動していなければ、終わったら終了\n"
-  "  CapGo pin [画像]          画像をピン留め（省略時はクリップボード）\n"
-  "  CapGo pick                カラーピッカーを開き、クリックで色をコピー（連続可）\n"
-  "  CapGo ruler               画面定規を開く。2 点をドラッグして距離、サイズ、角度を測定\n"
-  "  CapGo ruler --edge        画面端の定規を表示、--hide で隠す\n"
-  "  CapGo ocr                 範囲を選んで文字を読み取る。--copy でそのままコピー\n"
+  "  CapGo monitors            モニター一覧・座標・倍率を表示\n"
+  "  CapGo windows [--filter 語] 表示中のウィンドウ一覧\n"
+  "  CapGo capture             キャプチャ（--full/--window/--rect/--wait/--temp/--out/--max-width/--privacy）\n"
+  "  CapGo ocr                 文字認識（--image/--window/--rect/--full/--wait/--tab）\n"
+  "  CapGo privacy             自動プライバシーマスク（--image/--full/--window/--rect/--wait/--blur）\n"
+  "  CapGo record              画面録画 MP4/GIF（--duration または --start/--status/--stop）\n"
+  "  CapGo annotate            画像への一括注釈・テキスト追加（--image --spec/--ops/--stdin --out）\n"
+  "  CapGo scroll              自動スクロール長画像（--window/--rect/--full --steps --out）\n"
+  "  CapGo clipboard           クリップボード確認・保存（--save / --temp / --text）\n"
+  "  CapGo pin [画像]          ピン留め（--pos / --list / --close）\n"
+  "  CapGo pick                カラーピッカー（--wait で1回取得して終了）\n"
+  "  CapGo ruler               画面定規（--edge / --hide）\n"
   "  CapGo settings            設定を開く\n"
-  "  CapGo update              更新を確認（--install で新バージョンをインストール）\n"
+  "  CapGo update              更新を確認（--install で適用）\n"
   "  CapGo status              状態を表示\n"
   "  CapGo quit                終了\n"
   "\n"
   "ヒント：\n"
-  "  capture には --clip（コピー）と --pin（ピン留め）も付けられます（併用可）。--out にはフォルダーも指定可\n"
-  "  start でホットキーを一時変更：--hotkey Ctrl+Alt+A（--pin-hotkey、--toggle-hotkey、--record-hotkey も）\n"
-  "  start --gdi は省メモリ方式、--dxgi で最速の方式に戻します\n"
-  "  どのコマンドも --json でプログラム向けの出力になります\n"
+  "  `CapGo <コマンド> --help` で詳細表示。--once で完了後自動終了\n"
+  "  --json で JSON 出力。--wait コマンドは --timeout <秒> に対応\n"
   "\n"
-  "終了コード：0 成功、1 失敗、2 引数エラー、3 未起動、4 ピン留め対象なし、5 ホットキー使用中、6 キャンセル\n",
+  "終了コード：0 成功、1 失敗、2 引数エラー、3 未起動、4 対象なし、5 ホットキー使用中、6 キャンセル、7 タイムアウト、8 禁止\n",
 
   ": 가볍고 빠른 화면 캡처 도구\n"
   "\n"
   "  CapGo                     시작 (실행 중이면 상태 표시)\n"
-  "  CapGo capture             캡처 시작 (F1과 같음)\n"
-  "  CapGo capture --full --out a.png        전체 화면을 파일로 저장\n"
-  "  CapGo capture --rect 0,0,800,600        이 영역을 클립보드에 복사\n"
-  "  CapGo capture --wait --out 폴더\\        영역을 골라 폴더에 저장, 끝나면 돌아옴\n"
-  "  CapGo capture --wait --once             실행 중이 아니었으면 끝난 뒤 종료\n"
-  "  CapGo pin [이미지]        화면에 고정 (이미지가 없으면 클립보드)\n"
-  "  CapGo pick                색상 추출기를 열고 클릭해 색 복사 (연속 가능)\n"
-  "  CapGo ruler               화면 자를 엽니다. 두 점을 끌어 거리, 크기, 각도를 측정\n"
-  "  CapGo ruler --edge        가장자리 자 표시, --hide로 숨기기\n"
-  "  CapGo ocr                 영역을 선택해 텍스트 인식, --copy 는 바로 복사\n"
+  "  CapGo monitors            모니터 목록, 좌표 및 배율 표시\n"
+  "  CapGo windows [--filter 어] 보이는 창 및 핸들 목록\n"
+  "  CapGo capture             캡처 (--full/--window/--rect/--wait/--temp/--out/--max-width/--privacy)\n"
+  "  CapGo ocr                 문자 인식 (--image/--window/--rect/--full/--wait/--tab)\n"
+  "  CapGo privacy             개인정보 자동 가리기 (--image/--full/--window/--rect/--wait/--blur)\n"
+  "  CapGo record              화면 녹화 MP4/GIF (--duration 또는 --start/--status/--stop)\n"
+  "  CapGo annotate            이미지 일괄 주석 및 텍스트 (--image --spec/--ops/--stdin --out)\n"
+  "  CapGo scroll              자동 스크롤 긴 캡처 (--window/--rect/--full --steps --out)\n"
+  "  CapGo clipboard           클립보드 확인/내보내기 (--save / --temp / --text)\n"
+  "  CapGo pin [이미지]        화면에 고정 (--pos / --list / --close)\n"
+  "  CapGo pick                색상 추출기 (--wait 로 1회 추출 후 반환)\n"
+  "  CapGo ruler               화면 자 (--edge / --hide)\n"
   "  CapGo settings            설정 열기\n"
-  "  CapGo update              업데이트 확인 (--install로 새 버전 설치)\n"
+  "  CapGo update              업데이트 확인 (--install 로 설치)\n"
   "  CapGo status              상태 표시\n"
   "  CapGo quit                종료\n"
   "\n"
   "팁:\n"
-  "  capture에 --clip(복사), --pin(고정)을 함께 쓸 수 있습니다. --out에는 폴더도 됩니다\n"
-  "  start로 단축키를 임시 변경: --hotkey Ctrl+Alt+A (--pin-hotkey, --toggle-hotkey, --record-hotkey도 가능)\n"
-  "  start --gdi는 메모리 절약 방식을 쓰고, --dxgi는 가장 빠른 방식으로 되돌립니다\n"
-  "  어떤 명령이든 --json을 붙이면 프로그램용 출력이 됩니다\n"
+  "  `CapGo <명령> --help`로 자세한 옵션 확인, --once로 완료 후 자동 종료\n"
+  "  --json으로 JSON 출력, --wait 명령은 --timeout <초> 지원\n"
   "\n"
-  "종료 코드: 0 성공, 1 실패, 2 잘못된 인수, 3 실행 중 아님, 4 고정할 것 없음, 5 단축키 사용 중, 6 취소됨\n",
+  "종료 코드: 0 성공, 1 실패, 2 인수 오류, 3 미실행, 4 대상 없음, 5 단축키 사용 중, 6 취소됨, 7 시간 초과, 8 허용 안 됨\n",
 
   " : des captures d'écran rapides et légères\n"
   "\n"
   "  CapGo                     démarrer (ou afficher l'état si déjà lancé)\n"
-  "  CapGo capture             lancer une capture, comme avec F1\n"
-  "  CapGo capture --full --out a.png        enregistrer tout l'écran dans un fichier\n"
-  "  CapGo capture --rect 0,0,800,600        copier cette zone dans le presse-papiers\n"
-  "  CapGo capture --wait --out dossier\\     choisir une zone pour ce dossier, attendre la fin\n"
-  "  CapGo capture --wait --once             s'il ne tournait pas : quitte une fois fini\n"
-  "  CapGo pin [image]         épingler une image, sinon le presse-papiers\n"
-  "  CapGo pick                ouvrir la pipette ; un clic copie la couleur (reste ouvert)\n"
-  "  CapGo ruler               ouvrir la règle d'écran ; glissez entre deux points pour mesurer\n"
-  "  CapGo ruler --edge        afficher la règle de bord ; --hide pour la masquer\n"
-  "  CapGo ocr                 sélectionner une zone et lire son texte ; --copy le copie aussitôt\n"
+  "  CapGo monitors            lister les écrans, positions et mises à l'échelle\n"
+  "  CapGo windows [--filter m] lister les fenêtres visibles et leurs handles\n"
+  "  CapGo capture             capturer (--full/--window/--rect/--wait/--temp/--out/--max-width/--privacy)\n"
+  "  CapGo ocr                 reconnaître le texte (--image/--window/--rect/--full/--wait/--tab)\n"
+  "  CapGo privacy             masquage privé auto (--image/--full/--window/--rect/--wait/--blur)\n"
+  "  CapGo record              enregistrer MP4/GIF (--duration ou --start/--status/--stop)\n"
+  "  CapGo annotate            annotation par lot (--image --spec/--ops/--stdin --out)\n"
+  "  CapGo scroll              capture longue auto (--window/--rect/--full --steps --out)\n"
+  "  CapGo clipboard           lire ou exporter le presse-papiers (--save / --temp / --text)\n"
+  "  CapGo pin [image]         épingler (--pos / --list / --close)\n"
+  "  CapGo pick                pipette (--wait renvoie une couleur)\n"
+  "  CapGo ruler               règle d'écran (--edge / --hide)\n"
   "  CapGo settings            ouvrir les préférences\n"
-  "  CapGo update              chercher une mise à jour ; --install l'installe\n"
+  "  CapGo update              chercher une mise à jour (--install l'installe)\n"
   "  CapGo status              afficher l'état\n"
   "  CapGo quit                quitter\n"
   "\n"
   "Astuces :\n"
-  "  capture accepte aussi --clip (copier) et --pin (épingler), ensemble si besoin ; --out accepte un dossier\n"
-  "  start peut changer les raccourcis pour cette fois : --hotkey Ctrl+Alt+A (aussi --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
-  "  start --gdi choisit la capture économe en mémoire, --dxgi revient à la plus rapide\n"
-  "  ajoutez --json à une commande pour une sortie lisible par un programme\n"
+  "  `CapGo <commande> --help` affiche l'aide détaillée ; --once quitte après exécution\n"
+  "  --json renvoie du JSON ; --wait accepte --timeout <secondes>\n"
   "\n"
-  "Codes de sortie : 0 succès, 1 échec, 2 arguments invalides, 3 non lancé, 4 rien à épingler, 5 raccourci déjà pris, 6 annulée\n",
+  "Codes de sortie : 0 succès, 1 échec, 2 arguments invalides, 3 non lancé, 4 vide/introuvable, 5 raccourci pris, 6 annulée, 7 délai dépassé, 8 interdit\n",
 
   ": schnelles, schlankes Screenshot-Tool\n"
   "\n"
-  "  CapGo                     starten (zeigt den Status, wenn es schon läuft)\n"
-  "  CapGo capture             Aufnahme starten, wie mit F1\n"
-  "  CapGo capture --full --out a.png        ganzen Bildschirm in eine Datei speichern\n"
-  "  CapGo capture --rect 0,0,800,600        diesen Bereich in die Zwischenablage kopieren\n"
-  "  CapGo capture --wait --out Ordner\\      Bereich wählen, in diesen Ordner; wartet bis zum Ende\n"
-  "  CapGo capture --wait --once             lief es noch nicht: beendet sich danach\n"
-  "  CapGo pin [Bild]          Bild anheften, ohne Bild die Zwischenablage\n"
-  "  CapGo pick                Farbwähler öffnen; Klick kopiert die Farbe (bleibt offen)\n"
-  "  CapGo ruler               Bildschirmlinieal öffnen; zwischen zwei Punkten ziehen zum Messen\n"
-  "  CapGo ruler --edge        das Randlineal anzeigen; --hide blendet es aus\n"
-  "  CapGo ocr                 Bereich wählen und Text erkennen; --copy kopiert ihn sofort\n"
+  "  CapGo                     starten (zeigt Status, wenn es schon läuft)\n"
+  "  CapGo monitors            Monitore, Position und Skalierung auflisten\n"
+  "  CapGo windows [--filter w] sichtbare Fenster und Handles auflisten\n"
+  "  CapGo capture             aufnehmen (--full/--window/--rect/--wait/--temp/--out/--max-width/--privacy)\n"
+  "  CapGo ocr                 Text erkennen (--image/--window/--rect/--full/--wait/--tab)\n"
+  "  CapGo privacy             Datenschutz-Schwärzung (--image/--full/--window/--rect/--wait/--blur)\n"
+  "  CapGo record              MP4/GIF aufnehmen (--duration oder --start/--status/--stop)\n"
+  "  CapGo annotate            Batch-Anmerkungen & Text (--image --spec/--ops/--stdin --out)\n"
+  "  CapGo scroll              Auto-Scroll-Langbild (--window/--rect/--full --steps --out)\n"
+  "  CapGo clipboard           Zwischenablage prüfen/speichern (--save / --temp / --text)\n"
+  "  CapGo pin [Bild]          anheften (--pos / --list / --close)\n"
+  "  CapGo pick                Farbwähler (--wait liefert eine Farbe)\n"
+  "  CapGo ruler               Bildschirmlineal (--edge / --hide)\n"
   "  CapGo settings            Einstellungen öffnen\n"
-  "  CapGo update              nach Updates suchen; --install installiert die neue Version\n"
+  "  CapGo update              nach Updates suchen (--install installiert)\n"
   "  CapGo status              Status anzeigen\n"
   "  CapGo quit                beenden\n"
   "\n"
   "Tipps:\n"
-  "  capture kennt auch --clip (kopieren) und --pin (anheften), auch zusammen; --out nimmt auch einen Ordner\n"
-  "  start kann Tastenkürzel für diesen Lauf setzen: --hotkey Ctrl+Alt+A (auch --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
-  "  start --gdi nimmt den sparsamen Aufnahmemodus, --dxgi wieder den schnellsten\n"
-  "  mit --json liefert jeder Befehl eine Ausgabe für Programme\n"
+  "  `CapGo <Befehl> --help` zeigt Optionen; --once beendet nach Abschluss\n"
+  "  --json gibt JSON aus; --wait unterstützt --timeout <Sekunden>\n"
   "\n"
-  "Exitcodes: 0 ok, 1 Fehler, 2 falsche Argumente, 3 läuft nicht, 4 nichts zum Anheften, 5 Tastenkürzel belegt, 6 abgebrochen\n",
+  "Exitcodes: 0 ok, 1 Fehler, 2 falsche Argumente, 3 läuft nicht, 4 leer/nichts, 5 Taste belegt, 6 abgebrochen, 7 Zeitlimit, 8 verboten\n",
 
   ": capturas de pantalla rápidas y ligeras\n"
   "\n"
-  "  CapGo                     iniciar (o ver el estado si ya está en ejecución)\n"
-  "  CapGo capture             iniciar una captura, como con F1\n"
-  "  CapGo capture --full --out a.png        guardar toda la pantalla en un archivo\n"
-  "  CapGo capture --rect 0,0,800,600        copiar esa zona al portapapeles\n"
-  "  CapGo capture --wait --out carpeta\\     elegir una zona para esa carpeta y esperar al final\n"
-  "  CapGo capture --wait --once             si no estaba abierto: se cierra al terminar\n"
-  "  CapGo pin [imagen]        fijar una imagen o, sin ella, el portapapeles\n"
-  "  CapGo pick                abrir el cuentagotas; un clic copia el color (sigue abierto)\n"
-  "  CapGo ruler               abrir la regla de pantalla; arrastra entre dos puntos para medir\n"
-  "  CapGo ruler --edge        mostrar la regla de borde; --hide la oculta\n"
-  "  CapGo ocr                 seleccionar una zona y leer su texto; --copy lo copia al momento\n"
-  "  CapGo settings            abrir los ajustes\n"
-  "  CapGo update              buscar actualizaciones; --install instala la nueva versión\n"
+  "  CapGo                     iniciar (o ver el estado si ya está activo)\n"
+  "  CapGo monitors            listar monitores, posición y escala\n"
+  "  CapGo windows [--filter p] listar ventanas visibles y sus identificadores\n"
+  "  CapGo capture             capturar (--full/--window/--rect/--wait/--temp/--out/--max-width/--privacy)\n"
+  "  CapGo ocr                 reconocer texto (--image/--window/--rect/--full/--wait/--tab)\n"
+  "  CapGo privacy             censura automática (--image/--full/--window/--rect/--wait/--blur)\n"
+  "  CapGo record              grabar MP4/GIF (--duration o --start/--status/--stop)\n"
+  "  CapGo annotate            anotación y texto por lotes (--image --spec/--ops/--stdin --out)\n"
+  "  CapGo scroll              captura larga automática (--window/--rect/--full --steps --out)\n"
+  "  CapGo clipboard           inspeccionar o exportar portapapeles (--save / --temp / --text)\n"
+  "  CapGo pin [imagen]        fijar en pantalla (--pos / --list / --close)\n"
+  "  CapGo pick                cuentagotas (--wait devuelve un color)\n"
+  "  CapGo ruler               regla de pantalla (--edge / --hide)\n"
+  "  CapGo settings            abrir ajustes\n"
+  "  CapGo update              buscar actualizaciones (--install instala)\n"
   "  CapGo status              ver el estado\n"
   "  CapGo quit                salir\n"
   "\n"
   "Consejos:\n"
-  "  capture también admite --clip (copiar) y --pin (fijar), juntos si quieres; --out admite una carpeta\n"
-  "  start puede cambiar los atajos para esta vez: --hotkey Ctrl+Alt+A (también --pin-hotkey, --toggle-hotkey, --record-hotkey)\n"
-  "  start --gdi usa el modo ligero, --dxgi vuelve al rápido\n"
-  "  añade --json a cualquier comando para una salida legible por programas\n"
+  "  `CapGo <comando> --help` muestra sus opciones; --once cierra al terminar\n"
+  "  --json devuelve JSON; --wait admite --timeout <segundos>\n"
   "\n"
-  "Códigos de salida: 0 correcto, 1 error, 2 argumentos incorrectos, 3 no iniciado, 4 nada que fijar, 5 atajo en uso, 6 cancelada\n")
+  "Códigos de salida: 0 ok, 1 error, 2 argumentos incorrectos, 3 no iniciado, 4 vacío/nada, 5 atajo en uso, 6 cancelada, 7 tiempo agotado, 8 prohibido\n")
 
 X(NO_EXE,
   "找不到 CapGo.exe，它必须和 CapGo.com 放在同一个文件夹里\n",
@@ -291,6 +291,278 @@ X(NO_CONNECT,
   "Impossible de joindre le processus d'arrière-plan de CapGo\n",
   "Der Hintergrundprozess von CapGo ist nicht erreichbar\n",
   "No se puede conectar con el proceso en segundo plano de CapGo\n")
+X(HELP_START,
+  "用法：CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n",
+  "用法：CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n",
+  "Usage: CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n",
+  "使い方：CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n",
+  "사용법: CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n",
+  "Usage : CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n",
+  "Aufruf: CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n",
+  "Uso: CapGo [start] [--dxgi | --gdi] [--hotkey KEY ...] [--json]\n")
+X(HELP_CAPTURE,
+  "用法：CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                    [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                    [--privacy [--privacy-line] [--blur]] [--once] [--json]\n",
+  "用法：CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                    [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                    [--privacy [--privacy-line] [--blur]] [--once] [--json]\n",
+  "Usage: CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                     [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                     [--privacy [--privacy-line] [--blur]] [--once] [--json]\n",
+  "使い方：CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                      [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                      [--privacy [--privacy-line] [--blur]] [--once] [--json]\n",
+  "사용법: CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                      [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                      [--privacy [--privacy-line] [--blur]] [--once] [--json]\n",
+  "Usage : CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                      [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                      [--privacy [--privacy-line] [--blur]] [--once] [--json]\n",
+  "Aufruf: CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                      [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                      [--privacy [--privacy-line] [--blur]] [--once] [--json]\n",
+  "Uso: CapGo capture [--full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S]]\n"
+  "                   [--out FILE|DIR\\ | --temp] [--clip] [--pin] [--max-width PX]\n"
+  "                   [--privacy [--privacy-line] [--blur]] [--once] [--json]\n")
+X(HELP_OCR,
+  "用法：CapGo ocr [--copy]\n"
+  "      CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                [--tab] [--once] [--json]\n",
+  "用法：CapGo ocr [--copy]\n"
+  "      CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                [--tab] [--once] [--json]\n",
+  "Usage: CapGo ocr [--copy]\n"
+  "       CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                 [--tab] [--once] [--json]\n",
+  "使い方：CapGo ocr [--copy]\n"
+  "        CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                  [--tab] [--once] [--json]\n",
+  "사용법: CapGo ocr [--copy]\n"
+  "        CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                  [--tab] [--once] [--json]\n",
+  "Usage : CapGo ocr [--copy]\n"
+  "        CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                  [--tab] [--once] [--json]\n",
+  "Aufruf: CapGo ocr [--copy]\n"
+  "        CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                  [--tab] [--once] [--json]\n",
+  "Uso: CapGo ocr [--copy]\n"
+  "     CapGo ocr (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "               [--tab] [--once] [--json]\n")
+X(HELP_MONITORS,
+  "用法：CapGo monitors [--json]\n", "用法：CapGo monitors [--json]\n",
+  "Usage: CapGo monitors [--json]\n", "使い方：CapGo monitors [--json]\n",
+  "사용법: CapGo monitors [--json]\n", "Usage : CapGo monitors [--json]\n",
+  "Aufruf: CapGo monitors [--json]\n", "Uso: CapGo monitors [--json]\n")
+X(HELP_WINDOWS,
+  "用法：CapGo windows [--filter 关键词] [--json]\n", "用法：CapGo windows [--filter 關鍵詞] [--json]\n",
+  "Usage: CapGo windows [--filter keyword] [--json]\n", "使い方：CapGo windows [--filter キーワード] [--json]\n",
+  "사용법: CapGo windows [--filter 키워드] [--json]\n", "Usage : CapGo windows [--filter mot-clé] [--json]\n",
+  "Aufruf: CapGo windows [--filter Suchwort] [--json]\n", "Uso: CapGo windows [--filter palabra] [--json]\n")
+X(HELP_CLIPBOARD,
+  "用法：CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n",
+  "用法：CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n",
+  "Usage: CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n",
+  "使い方：CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n",
+  "사용법: CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n",
+  "Usage : CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n",
+  "Aufruf: CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n",
+  "Uso: CapGo clipboard [--save FILE|DIR\\ | --temp | --text] [--once] [--json]\n")
+X(HELP_PIN,
+  "用法：CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "      CapGo pin --list [--json]\n"
+  "      CapGo pin --close <ID|all> [--json]\n",
+  "用法：CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "      CapGo pin --list [--json]\n"
+  "      CapGo pin --close <ID|all> [--json]\n",
+  "Usage: CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "       CapGo pin --list [--json]\n"
+  "       CapGo pin --close <ID|all> [--json]\n",
+  "使い方：CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "        CapGo pin --list [--json]\n"
+  "        CapGo pin --close <ID|all> [--json]\n",
+  "사용법: CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "        CapGo pin --list [--json]\n"
+  "        CapGo pin --close <ID|all> [--json]\n",
+  "Usage : CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "        CapGo pin --list [--json]\n"
+  "        CapGo pin --close <ID|all> [--json]\n",
+  "Aufruf: CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "        CapGo pin --list [--json]\n"
+  "        CapGo pin --close <ID|all> [--json]\n",
+  "Uso: CapGo pin [FILE] [--pos X,Y] [--once] [--json]\n"
+  "     CapGo pin --list [--json]\n"
+  "     CapGo pin --close <ID|all> [--json]\n")
+X(HELP_PICK,
+  "用法：CapGo pick [--wait [--timeout S]] [--once] [--json]\n",
+  "用法：CapGo pick [--wait [--timeout S]] [--once] [--json]\n",
+  "Usage: CapGo pick [--wait [--timeout S]] [--once] [--json]\n",
+  "使い方：CapGo pick [--wait [--timeout S]] [--once] [--json]\n",
+  "사용법: CapGo pick [--wait [--timeout S]] [--once] [--json]\n",
+  "Usage : CapGo pick [--wait [--timeout S]] [--once] [--json]\n",
+  "Aufruf: CapGo pick [--wait [--timeout S]] [--once] [--json]\n",
+  "Uso: CapGo pick [--wait [--timeout S]] [--once] [--json]\n")
+X(HELP_RULER,
+  "用法：CapGo ruler [--edge | --hide | --cross | --cross-hide]\n",
+  "用法：CapGo ruler [--edge | --hide | --cross | --cross-hide]\n",
+  "Usage: CapGo ruler [--edge | --hide | --cross | --cross-hide]\n",
+  "使い方：CapGo ruler [--edge | --hide | --cross | --cross-hide]\n",
+  "사용법: CapGo ruler [--edge | --hide | --cross | --cross-hide]\n",
+  "Usage : CapGo ruler [--edge | --hide | --cross | --cross-hide]\n",
+  "Aufruf: CapGo ruler [--edge | --hide | --cross | --cross-hide]\n",
+  "Uso: CapGo ruler [--edge | --hide | --cross | --cross-hide]\n")
+X(HELP_STATUS,
+  "用法：CapGo status [--json]\n", "用法：CapGo status [--json]\n",
+  "Usage: CapGo status [--json]\n", "使い方：CapGo status [--json]\n",
+  "사용법: CapGo status [--json]\n", "Usage : CapGo status [--json]\n",
+  "Aufruf: CapGo status [--json]\n", "Uso: CapGo status [--json]\n")
+X(HELP_SETTINGS,
+  "用法：CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n",
+  "用法：CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n",
+  "Usage: CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n",
+  "使い方：CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n",
+  "사용법: CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n",
+  "Usage : CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n",
+  "Aufruf: CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n",
+  "Uso: CapGo settings [general|capture|toolbar|pin|record|picker|ocr|translate|agent|hotkeys|update|about]\n")
+X(HELP_QUIT,
+  "用法：CapGo quit [--json]\n", "用法：CapGo quit [--json]\n",
+  "Usage: CapGo quit [--json]\n", "使い方：CapGo quit [--json]\n",
+  "사용법: CapGo quit [--json]\n", "Usage : CapGo quit [--json]\n",
+  "Aufruf: CapGo quit [--json]\n", "Uso: CapGo quit [--json]\n")
+X(HELP_PRIVACY,
+  "用法：CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                    [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n",
+  "用法：CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                    [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n",
+  "Usage: CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                     [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n",
+  "使い方：CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                      [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n",
+  "사용법: CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                      [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n",
+  "Usage : CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                      [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n",
+  "Aufruf: CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                      [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n",
+  "Uso: CapGo privacy (--image FILE | --full [--monitor N] | --window TARGET | --rect X,Y,W,H | --wait [--timeout S])\n"
+  "                   [--out FILE|DIR\\ | --temp] [--whole-line] [--blur] [--once] [--json]\n")
+X(HELP_RECORD,
+  "用法：CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                   --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                   [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "      CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                   [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                   [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "      CapGo record (--status | --stop) [--json]\n",
+  "用法：CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                   --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                   [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "      CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                   [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                   [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "      CapGo record (--status | --stop) [--json]\n",
+  "Usage: CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                    --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                    [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "       CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                    [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                    [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "       CapGo record (--status | --stop) [--json]\n",
+  "使い方：CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record (--status | --stop) [--json]\n",
+  "사용법: CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record (--status | --stop) [--json]\n",
+  "Usage : CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record (--status | --stop) [--json]\n",
+  "Aufruf: CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                     [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                     [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "        CapGo record (--status | --stop) [--json]\n",
+  "Uso: CapGo record [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                  --duration S [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                  [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "     CapGo record --start [--full [--monitor N] | --window TARGET | --rect X,Y,W,H]\n"
+  "                  [--duration S] [--format mp4|gif] [--fps N] [--audio off|sys|mic|both]\n"
+  "                  [--cursor | --no-cursor] [--click-fx] [--out FILE|DIR\\ | --temp] [--json]\n"
+  "     CapGo record (--status | --stop) [--json]\n")
+X(HELP_ANNOTATE,
+  "用法：CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n",
+  "用法：CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Usage: CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n",
+  "使い方：CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n",
+  "사용법: CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Usage : CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Aufruf: CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Uso: CapGo annotate --image FILE (--spec FILE | --ops JSON | --stdin) [--out FILE|DIR\\ | --temp] [--json]\n")
+X(HELP_SCROLL,
+  "用法：CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                   [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                   [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                   [--out FILE|DIR\\ | --temp] [--json]\n",
+  "用法：CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                   [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                   [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                   [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Usage: CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                    [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                    [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                    [--out FILE|DIR\\ | --temp] [--json]\n",
+  "使い方：CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                     [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                     [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                     [--out FILE|DIR\\ | --temp] [--json]\n",
+  "사용법: CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                     [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                     [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                     [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Usage : CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                     [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                     [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                     [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Aufruf: CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                     [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                     [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                     [--out FILE|DIR\\ | --temp] [--json]\n",
+  "Uso: CapGo scroll (--window TARGET | --rect X,Y,W,H | --full [--monitor N])\n"
+  "                  [--steps N] [--wheel N] [--delay MS] [--max-height PX]\n"
+  "                  [--max-width PX] [--timeout S] [--scroll-at X,Y]\n"
+  "                  [--out FILE|DIR\\ | --temp] [--json]\n")
+X(MONITORS_EMPTY,
+  "未检测到显示器\n", "未偵測到顯示器\n", "No monitors detected\n", "モニターが検出されません\n",
+  "모니터가 감지되지 않았습니다\n", "Aucun écran détecté\n", "Keine Monitore erkannt\n", "No se detectaron monitores\n")
+X(WINDOWS_EMPTY,
+  "未找到匹配的可见窗口\n", "找不到符合的可見視窗\n", "No matching visible windows\n",
+  "一致する表示中ウィンドウがありません\n", "일치하는 보이는 창이 없습니다\n", "Aucune fenêtre visible correspondante\n",
+  "Keine passenden sichtbaren Fenster\n", "No hay ventanas visibles que coincidan\n")
+X(ERR_NO_SOURCE,
+  "请指定识别来源：--image、--full、--window、--rect 或 --wait\n",
+  "請指定辨識來源：--image、--full、--window、--rect 或 --wait\n",
+  "Specify a source: --image, --full, --window, --rect, or --wait\n",
+  "入力元を指定してください：--image / --full / --window / --rect / --wait\n",
+  "대상을 지정하세요: --image, --full, --window, --rect 또는 --wait\n",
+  "Précisez une source : --image, --full, --window, --rect ou --wait\n",
+  "Quelle angeben: --image, --full, --window, --rect oder --wait\n",
+  "Especifica un origen: --image, --full, --window, --rect o --wait\n")
 
 #elif defined(SETUP)
 
@@ -351,14 +623,6 @@ X(FONT, "Microsoft YaHei UI", "Microsoft JhengHei UI", "Segoe UI", "Yu Gothic UI
   "Segoe UI", "Segoe UI")
 
 /* ---- replies to commands (main.c) ---- */
-X(ERR_MISSING_VALUE,
-  "%s 后面缺少参数值\n", "%s 後面缺少參數值\n", "%s needs a value\n", "%s に値がありません\n",
-  "%s 뒤에 값이 없습니다\n", "%s : valeur manquante\n", "%s braucht einen Wert\n", "%s necesita un valor\n")
-X(ERR_UNKNOWN_ARG,
-  "不认识的参数：%s（用 CapGo help 查看用法）\n", "未知的參數：%s（用 CapGo help 查看用法）\n",
-  "Unknown option: %s (see CapGo help)\n", "不明なオプション：%s（使い方は CapGo help）\n",
-  "알 수 없는 옵션: %s (CapGo help 참고)\n", "Option inconnue : %s (voir CapGo help)\n",
-  "Unbekannte Option: %s (siehe CapGo help)\n", "Opción desconocida: %s (ver CapGo help)\n")
 X(ERR_BAD_HOTKEY,
   "无法识别的热键：%s（例：F1、Ctrl+Alt+A、Shift+F3、none）\n",
   "無法辨識的快速鍵：%s（例：F1、Ctrl+Alt+A、Shift+F3、none）\n",
@@ -1337,6 +1601,146 @@ X(SETTINGS_SAVE_FAILED, "无法保存设置。请确认配置文件可以写入�
   "No se pudieron guardar los ajustes. Comprueba que el archivo permite escritura.")
 X(TRAY_PINS, "贴图", "貼圖", "Pinned images", "ピン留め画像", "고정 이미지",
   "Images épinglées", "Angeheftete Bilder", "Imágenes fijadas")
+X(C_CLI_CAPTURE,
+  "允许命令行无交互采集", "允許命令列無互動擷取", "Allow headless CLI capture", "コマンドラインの直接取得を許可",
+  "명령줄 직접 캡처 허용", "Autoriser la capture CLI directe", "Direkte CLI-Aufnahme erlauben",
+  "Permitir captura CLI sin interacción")
+X(C_CLI_CAPTURE_NOTE,
+  "允许命令行直接截取、识别、隐私打码、录屏或自动滚动（--full / --window / --rect）。关闭后仅允许 --wait 人工框选与 --image 本地图片处理。",
+  "允許命令列直接擷取、辨識、隱私打碼、錄影或自動捲動（--full / --window / --rect）。關閉後僅允許 --wait 人工框選與 --image 本機圖片處理。",
+  "Allows CLI commands to capture, OCR, redact, record, or scroll directly (--full / --window / --rect). When off, only --wait and --image remain allowed.",
+  "コマンドラインから全画面・ウィンドウ・範囲の直接取得・OCR・マスク・録画・スクロールを許可します。無効時は --wait と --image のみ許可されます。",
+  "명령줄에서 직접 캡처·OCR·가리기·녹화·스크롤을 실행하도록 허용합니다(--full / --window / --rect). 끄면 --wait 및 --image만 허용됩니다.",
+  "Autorise la capture, l’OCR, le masquage, l’enregistrement ou le défilement CLI sans interaction. Désactivé, seuls --wait et --image restent permis.",
+  "Erlaubt direkte CLI-Aufnahmen, OCR, Schwärzung, Videoaufnahme und Scroll-Captures. Ausgeschaltet bleiben nur --wait und --image erlaubt.",
+  "Permite capturar, OCR, censurar, grabar o hacer captura con desplazamiento sin interacción. Desactivado, solo se permiten --wait e --image.")
+X(TAB_AGENT, "AI Agent", "AI Agent", "AI Agent", "AI Agent", "AI Agent", "AI Agent", "AI Agent", "AI Agent")
+X(AG_PERM_HEAD,
+  "权限与安全", "權限與安全", "Permissions", "権限とセキュリティ", "권한 및 보안", "Autorisations", "Berechtigungen", "Permisos")
+X(AG_CLI_HEAD,
+  "命令行工具 (CLI)", "命令列工具 (CLI)", "Command-line tool (CLI)", "コマンドラインツール (CLI)", "명령줄 도구 (CLI)",
+  "Outil en ligne de commande (CLI)", "Befehlszeilentool (CLI)", "Herramienta CLI")
+X(AG_PATH_IN,
+  "状态：已加入用户 PATH（可在终端直接运行 CapGo.com）",
+  "狀態：已加入使用者 PATH（可在終端機直接執行 CapGo.com）",
+  "Status: Added to user PATH (run CapGo.com from any new terminal)",
+  "状態：ユーザー PATH に追加済み（新しい端末から CapGo.com を実行可能）",
+  "상태: 사용자 PATH에 추가됨 (새 터미널에서 CapGo.com 실행 가능)",
+  "État : ajouté au PATH utilisateur (CapGo.com utilisable dans tout terminal)",
+  "Status: Im Benutzer-PATH (CapGo.com in neuem Terminal verfügbar)",
+  "Estado: En el PATH de usuario (ejecuta CapGo.com en cualquier terminal)")
+X(AG_PATH_OUT,
+  "状态：未加入用户 PATH", "狀態：未加入使用者 PATH", "Status: Not in user PATH", "状態：ユーザー PATH に未追加",
+  "상태: 사용자 PATH에 없음", "État : absent du PATH utilisateur", "Status: Nicht im Benutzer-PATH",
+  "Estado: No está en el PATH de usuario")
+X(AG_PATH_MISSING,
+  "状态：当前目录未找到 CapGo.com", "狀態：目前資料夾找不到 CapGo.com", "Status: CapGo.com not found in this folder",
+  "状態：このフォルダーに CapGo.com がありません", "상태: 이 폴더에 CapGo.com이 없습니다",
+  "État : CapGo.com introuvable dans ce dossier", "Status: CapGo.com in diesem Ordner nicht gefunden",
+  "Estado: No se encuentra CapGo.com en esta carpeta")
+X(AG_PATH_ADD,
+  "添加到 PATH", "加入 PATH", "Add to PATH", "PATH に追加", "PATH에 추가", "Ajouter au PATH", "Zum PATH hinzufügen", "Añadir al PATH")
+X(AG_PATH_REMOVE,
+  "移出 PATH", "移出 PATH", "Remove from PATH", "PATH から削除", "PATH에서 제거", "Retirer du PATH", "Aus PATH entfernen", "Quitar del PATH")
+X(AG_PATH_ADDED,
+  "已添加到用户 PATH（新开终端即可使用 CapGo.com）。", "已加入使用者 PATH（新開終端機即可使用 CapGo.com）。",
+  "Added to user PATH. Open a new terminal to use CapGo.com.", "ユーザー PATH に追加しました（新しい端末から有効）。",
+  "사용자 PATH에 추가되었습니다. 새 터미널에서 CapGo.com을 사용하세요.", "Ajouté au PATH utilisateur (effectif dans un nouveau terminal).",
+  "Zum Benutzer-PATH hinzugefügt (gilt für neue Terminals).", "Añadido al PATH de usuario (abre una terminal nueva para usarlo).")
+X(AG_PATH_REMOVED,
+  "已从用户 PATH 移除。", "已從使用者 PATH 移除。", "Removed from user PATH.", "ユーザー PATH から削除しました。",
+  "사용자 PATH에서 제거되었습니다.", "Retiré du PATH utilisateur.", "Aus dem Benutzer-PATH entfernt.", "Quitado del PATH de usuario.")
+X(AG_PATH_FAILED,
+  "无法更新用户环境变量 PATH。", "無法更新使用者環境變數 PATH。", "Could not update user PATH.", "ユーザー PATH を更新できません。",
+  "사용자 PATH 환경 변수를 업데이트하지 못했습니다.", "Impossible de mettre à jour le PATH utilisateur.",
+  "Benutzer-PATH konnte nicht aktualisiert werden.", "No se pudo actualizar el PATH de usuario.")
+X(AG_COPY_TEST,
+  "复制测试命令", "複製測試指令", "Copy test command", "テストコマンドをコピー", "테스트 명령 복사",
+  "Copier la commande", "Testbefehl kopieren", "Copiar comando de prueba")
+X(AG_SKILL_HEAD,
+  "Agent Skill 安装", "Agent Skill 安裝", "Agent Skill installation", "Agent Skill インストール", "Agent Skill 설치",
+  "Installation d’Agent Skill", "Agent-Skill-Installation", "Instalación de Agent Skill")
+X(AG_SKILL_HINT,
+  "切换开关即可将内置 SKILL.md 直接安装到对应 Agent 全局目录，无需 Node.js。",
+  "切換開關即可將內建 SKILL.md 直接安裝至對應 Agent 全域目錄，無需 Node.js。",
+  "Toggle a switch to install or remove the bundled SKILL.md for each AI agent, with no Node.js needed.",
+  "スイッチを切り替えると、内蔵 SKILL.md を各 Agent のグローバルフォルダーへ直接導入・削除できます（Node.js 不要）。",
+  "스위치를 켜거나 꺼서 내장된 SKILL.md를 각 에이전트 전역 폴더에 바로 설치하거나 제거합니다(Node.js 불필요).",
+  "Activez un interrupteur pour installer ou supprimer le fichier SKILL.md intégré dans le dossier global de chaque agent, sans Node.js.",
+  "Schalter umlegen, um die integrierte SKILL.md für den jeweiligen Agent global zu installieren oder zu entfernen (ohne Node.js).",
+  "Activa un interruptor para instalar o quitar el archivo SKILL.md integrado en la carpeta global de cada agente, sin Node.js.")
+X(AG_SKILL_UNIVERSAL,
+  "通用 (.agents)", "通用 (.agents)", "Universal (.agents)", "汎用 (.agents)", "공용 (.agents)",
+  "Universel (.agents)", "Universell (.agents)", "Universal (.agents)")
+X(AG_INSTALL_ALL,
+  "全部安装 / 更新", "全部安裝 / 更新", "Install / update all", "すべて導入 / 更新", "모두 설치 / 업데이트",
+  "Tout installer / mettre à jour", "Alle installieren / aktualisieren", "Instalar / actualizar todo")
+X(AG_COPY_NPX,
+  "复制 npx 命令", "複製 npx 指令", "Copy npx command", "npx コマンドをコピー", "npx 명령 복사",
+  "Copier la commande npx", "npx-Befehl kopieren", "Copiar comando npx")
+X(AG_COPIED,
+  "已复制到剪贴板", "已複製到剪貼簿", "Copied to the clipboard", "クリップボードにコピーしました", "클립보드에 복사됨",
+  "Copié dans le presse-papiers", "In die Zwischenablage kopiert", "Copiado al portapapeles")
+X(AG_SKILL_INSTALLED,
+  "已安装 %s Skill：%s", "已安裝 %s Skill：%s", "Installed %s skill: %s", "%s Skill をインストールしました：%s",
+  "%s Skill 설치됨: %s", "Skill %s installé : %s", "%s-Skill installiert: %s", "Skill de %s instalada: %s")
+X(AG_SKILL_REMOVED,
+  "已卸载 %s Skill", "已移除 %s Skill", "Removed %s skill", "%s Skill を削除しました",
+  "%s Skill 제거됨", "Skill %s supprimé", "%s-Skill entfernt", "Skill de %s eliminada")
+X(AG_SKILL_FAILED,
+  "更新 %s Skill 失败，请检查目录权限。", "更新 %s Skill 失敗，請檢查資料夾權限。",
+  "Failed to update %s skill. Check folder permissions.", "%s Skill の更新に失敗しました。権限を確認してください。",
+  "%s Skill을 업데이트하지 못했습니다. 폴더 권한을 확인하세요.", "Échec de la mise à jour du skill %s.",
+  "Aktualisierung des %s-Skills fehlgeschlagen.", "No se pudo actualizar la skill de %s.")
+X(AG_ALL_DONE,
+  "已安装或更新全部 %d 个 Agent Skill。", "已安裝或更新全部 %d 個 Agent Skill。",
+  "Installed or updated all %d Agent Skills.", "全 %d 個の Agent Skill を導入または更新しました。",
+  "모든 %d개 Agent Skill을 설치하거나 업데이트했습니다.", "Les %d Agent Skills ont été installés ou mis à jour.",
+  "Alle %d Agent-Skills installiert oder aktualisiert.", "Se instalaron o actualizaron las %d Agent Skills.")
+X(AG_SKILL_COUNT,
+  "已安装 %d / %d", "已安裝 %d / %d",
+  "Installed %d / %d", "導入済み %d / %d",
+  "설치됨 %d / %d", "Installés : %d / %d",
+  "Installiert: %d / %d", "Instaladas: %d / %d")
+X(TR_DEFAULT_BADGE,
+  "默认", "預設", "Default", "既定", "기본", "Défaut", "Standard", "Predeterminado")
+X(TR_UNSAVED_BADGE,
+  "未保存", "未儲存", "Unsaved", "未保存", "미저장", "Non enregistré", "Ungespeichert", "Sin guardar")
+X(TR_CONFIG_HEAD,
+  "服务配置", "服務設定", "Service configuration", "サービス設定",
+  "서비스 설정", "Configuration du service", "Dienstkonfiguration", "Configuración del servicio")
+X(TR_LANG_HEAD,
+  "默认语言与快捷键", "預設語言與快速鍵", "Languages & shortcuts", "言語とショートカット",
+  "언어 및 단축키", "Langues et raccourcis", "Sprachen & Tastenkürzel", "Idiomas y atajos")
+X(TR_SRC_LANG,
+  "默认源语言", "預設來源語言", "Default source", "既定の原文言語",
+  "기본 원문 언어", "Langue source", "Quellsprache", "Idioma de origen")
+X(TR_DST_LANG,
+  "默认目标语言", "預設目標語言", "Default target", "既定の訳文言語",
+  "기본 대상 언어", "Langue cible", "Zielsprache", "Idioma de destino")
+X(TR_KEYS_LINK,
+  "设置翻译快捷键", "設定翻譯快速鍵", "Set translation shortcuts", "翻訳ショートカットを設定",
+  "번역 단축키 설정", "Raccourcis de traduction", "Übersetzungskürzel festlegen", "Configurar atajos de traducción")
+X(TR_ADV_OPTIONS,
+  "高级选项 (JSON)", "進階選項 (JSON)", "Advanced options (JSON)", "詳細設定 (JSON)",
+  "고급 옵션 (JSON)", "Options avancées (JSON)", "Erweiterte Optionen (JSON)", "Opciones avanzadas (JSON)")
+X(TR_ENDPOINT_PREFIX,
+  "实际请求：%s", "實際請求：%s", "Request URL: %s", "送信先: %s",
+  "요청 URL: %s", "URL : %s", "Anfrage-URL: %s", "URL: %s")
+X(TR_GOOGLE_SUB,
+  "免费在线 · 无需密钥", "免費線上 · 無需金鑰", "Free online · No key needed", "無料オンライン · キー不要",
+  "무료 온라인 · 키 불필요", "Gratuit en ligne · Sans clé", "Kostenlos online · Ohne Schlüssel", "Gratis en línea · Sin clave")
+X(TR_OFFLINE_SUB,
+  "本地离线 · 不联网", "本機離線 · 不連網", "Local offline · No internet", "ローカルオフライン",
+  "로컬 오프라인", "Local hors ligne", "Lokal offline", "Local sin conexión")
+X(TR_KEY_SAVED_SHORT,
+  "已保存加密密钥", "已儲存加密金鑰", "Encrypted key saved", "暗号化キー保存済み",
+  "암호화된 키 저장됨", "Clé chiffrée enregistrée", "Schlüssel gespeichert", "Clave cifrada guardada")
+X(TR_KEY_WILL_CLEAR,
+  "保存后将清除已保存密钥", "儲存後將清除已儲存金鑰", "Saved key will be cleared on save", "保存時にキーを削除します",
+  "저장 시 키가 삭제됩니다", "Clé supprimée à l’enregistrement", "Schlüssel wird beim Speichern gelöscht", "Se borrará al guardar")
+X(TR_KEEP_KEY_BTN,
+  "保留密钥", "保留金鑰", "Keep key", "キーを保持", "키 유지", "Conserver la clé", "Schlüssel behalten", "Conservar clave")
 
 #endif
 
@@ -1421,4 +1825,227 @@ X(TR_SAVE, "保存服务", "儲存服務", "Save service", "保存", "서비스 
 X(TR_DEFAULT, "设为默认", "設為預設", "Set default", "既定に設定", "기본값 설정", "Par défaut", "Als Standard", "Predeterminado")
 X(TR_CLOSE, "关闭", "關閉", "Close", "閉じる", "닫기", "Fermer", "Schließen", "Cerrar")
 X(TR_SETTINGS_HINT, "管理在线服务。托盘可翻译剪贴板或截图，控制页可设置翻译快捷键。截图与图片文件翻译需要 OCR。", "管理線上服務。系統匣可翻譯剪貼簿或截圖，控制頁可設定翻譯快速鍵。截圖與圖片檔案翻譯需要 OCR。", "Manage online services. Translate clipboard text or screen regions from the tray; configure keys in Hotkeys. Image translation requires OCR.", "オンラインサービスを管理します。トレイからクリップボード・範囲を翻訳。キーはホットキー設定で変更。画像翻訳には OCR が必要です。", "온라인 서비스를 관리합니다. 트레이에서 클립보드·화면 영역을 번역하고 단축키에서 키를 설정하세요. 이미지 번역에는 OCR이 필요합니다.", "Gérez les services. Traduisez le presse-papiers ou une zone depuis la barre système ; réglez les touches dans Raccourcis. Les images nécessitent OCR.", "Dienste verwalten. Zwischenablage oder Bildschirmbereich über das Tray übersetzen; Tasten unter Tastenkürzel einstellen. Bilder benötigen OCR.", "Gestiona servicios. Traduce el portapapeles o una región desde la bandeja; configura teclas en Atajos. Las imágenes requieren OCR.")
+X(ERR_TIMEOUT,
+  "等待用户操作超时\n", "等待使用者操作逾時\n", "Timed out waiting for input\n", "待機がタイムアウトしました\n",
+  "사용자 입력 대기 시간이 초과되었습니다\n", "Délai d'attente dépassé\n", "Zeitlimit beim Warten überschritten\n",
+  "Tiempo de espera agotado\n")
+X(ERR_TIMEOUT_VAL,
+  "--timeout 必须是 1 到 3600 之间的整数秒\n", "--timeout 必須是 1 到 3600 之間的整數秒\n",
+  "--timeout must be an integer between 1 and 3600 seconds\n", "--timeout は 1〜3600 の整数秒で指定してください\n",
+  "--timeout은 1~3600 사이의 정수(초)여야 합니다\n", "--timeout doit être un entier entre 1 et 3600 secondes\n",
+  "--timeout muss eine Ganzzahl zwischen 1 und 3600 Sekunden sein\n", "--timeout debe ser un entero entre 1 y 3600 segundos\n")
+X(ERR_CLI_CAPTURE_OFF,
+  "命令行无交互截屏已在首选项中禁用（可用 --wait 交互框选，或在首选项启用）\n",
+  "命令列無互動截圖已在偏好設定中停用（可用 --wait 互動框選，或在偏好設定啟用）\n",
+  "Headless CLI capture is disabled in Settings (use --wait for interactive capture, or enable it in Settings)\n",
+  "コマンドラインの直接キャプチャは設定で無効です（--wait で手動選択するか、設定で有効にしてください）\n",
+  "명령줄 직접 캡처가 설정에서 꺼져 있습니다(--wait를 사용하거나 설정에서 켜세요)\n",
+  "La capture CLI directe est désactivée dans les préférences (utilisez --wait ou activez-la)\n",
+  "Direkte CLI-Aufnahme ist in den Einstellungen deaktiviert (--wait nutzen oder dort aktivieren)\n",
+  "La captura CLI directa está desactivada en los ajustes (usa --wait o actívala en Ajustes)\n")
+X(ERR_WINDOW_NOT_FOUND,
+  "找不到匹配的窗口：%s\n", "找不到符合的視窗：%s\n", "Window not found: %s\n",
+  "一致するウィンドウが見つかりません：%s\n", "일치하는 창을 찾을 수 없습니다: %s\n",
+  "Fenêtre introuvable : %s\n", "Fenster nicht gefunden: %s\n", "Ventana no encontrada: %s\n")
+X(ERR_WINDOW_MINIMIZED,
+  "目标窗口已最小化，无法截取\n", "目標視窗已最小化，無法擷取\n", "Target window is minimized\n",
+  "対象ウィンドウが最小化されています\n", "대상 창이 최소화되어 있습니다\n",
+  "La fenêtre cible est réduite\n", "Zielfenster ist minimiert\n", "La ventana de destino está minimizada\n")
+X(ERR_MONITOR_RANGE,
+  "显示器编号超出范围：%s\n", "顯示器編號超出範圍：%s\n", "Monitor index out of range: %s\n",
+  "モニター番号が範囲外です：%s\n", "모니터 번호가 범위를 벗어났습니다: %s\n",
+  "Index d'écran hors plage : %s\n", "Monitornummer außerhalb des Bereichs: %s\n", "Índice de monitor fuera de rango: %s\n")
+X(ERR_MAX_WIDTH,
+  "--max-width 必须是 16 到 16384 之间的整数\n", "--max-width 必須是 16 到 16384 之間的整數\n",
+  "--max-width must be an integer between 16 and 16384\n", "--max-width は 16〜16384 の整数で指定してください\n",
+  "--max-width는 16~16384 사이의 정수여야 합니다\n", "--max-width doit être un entier entre 16 et 16384\n",
+  "--max-width muss eine Ganzzahl zwischen 16 und 16384 sein\n", "--max-width debe ser un entero entre 16 y 16384\n")
+X(ERR_OPT_CONFLICT,
+  "参数组合冲突或无效\n", "參數組合衝突或無效\n", "Conflicting or invalid option combination\n",
+  "オプションの組み合わせが無効です\n", "옵션 조합이 충돌하거나 잘못되었습니다\n",
+  "Combinaison d'options invalide ou en conflit\n", "Widersprüchliche oder ungültige Optionen\n",
+  "Combinación de opciones inválida o en conflicto\n")
+X(ERR_OCR_MISSING,
+  "未安装文字识别模块（请在首选项安装 OCR 模块）\n", "未安裝文字辨識模組（請在偏好設定安裝 OCR 模組）\n",
+  "Text recognition module is not installed (install OCR in Settings)\n",
+  "文字認識モジュールが未インストールです（設定から導入してください）\n",
+  "텍스트 인식 모듈이 설치되지 않았습니다 (설정에서 설치하세요)\n",
+  "Module OCR non installé (installez-le dans les préférences)\n",
+  "Texterkennungsmodul nicht installiert (in den Einstellungen installieren)\n",
+  "Módulo OCR no instalado (instálalo en Ajustes)\n")
+X(ERR_PIN_POS,
+  "--pos 的格式是 X,Y，例如 --pos 100,100\n", "--pos 的格式是 X,Y，例如 --pos 100,100\n",
+  "--pos takes X,Y, e.g. --pos 100,100\n", "--pos の形式は X,Y です（例：--pos 100,100）\n",
+  "--pos 형식은 X,Y입니다 (예: --pos 100,100)\n", "--pos attend X,Y, ex. --pos 100,100\n",
+  "--pos erwartet X,Y, z. B. --pos 100,100\n", "--pos usa X,Y, p. ej. --pos 100,100\n")
+X(ERR_PIN_NOT_FOUND,
+  "找不到编号为 %s 的贴图\n", "找不到編號為 %s 的貼圖\n", "Pin not found: %s\n",
+  "番号 %s のピンが見つかりません\n", "ID %s 고정 이미지를 찾을 수 없습니다\n",
+  "Épingle introuvable : %s\n", "Pin nicht gefunden: %s\n", "Imagen fijada no encontrada: %s\n")
+X(PIN_CLOSED_ONE,
+  "已关闭贴图 #%d\n", "已關閉貼圖 #%d\n", "Closed pin #%d\n", "ピン #%d を閉じました\n",
+  "고정 이미지 #%d 닫힘\n", "Épingle #%d fermée\n", "Pin #%d geschlossen\n", "Fijada #%d cerrada\n")
+X(PIN_CLOSED_ALL,
+  "已关闭 %d 个贴图\n", "已關閉 %d 個貼圖\n", "Closed %d pin(s)\n", "%d 個のピンを閉じました\n",
+  "고정 이미지 %d개 닫힘\n", "%d épingle(s) fermée(s)\n", "%d Pin(s) geschlossen\n", "%d imagen(es) cerrada(s)\n")
+X(CLIP_EMPTY_TEXT,
+  "剪贴板里没有文字\n", "剪貼簿裡沒有文字\n", "No text in the clipboard\n",
+  "クリップボードにテキストがありません\n", "클립보드에 텍스트가 없습니다\n",
+  "Aucun texte dans le presse-papiers\n", "Kein Text in der Zwischenablage\n",
+  "No hay texto en el portapapeles\n")
+X(CLIP_TYPE_FMT,
+  "剪贴板内容：%s\n", "剪貼簿內容：%s\n", "Clipboard: %s\n", "クリップボード：%s\n",
+  "클립보드: %s\n", "Presse-papiers : %s\n", "Zwischenablage: %s\n", "Portapapeles: %s\n")
+X(PICK_DONE,
+  "已取色：%s（%d, %d）\n", "已取色：%s（%d, %d）\n", "Picked %s (%d, %d)\n",
+  "色を取得：%s（%d, %d）\n", "색상 추출: %s (%d, %d)\n", "Couleur : %s (%d, %d)\n",
+  "Farbe: %s (%d, %d)\n", "Color: %s (%d, %d)\n")
+X(PICK_CANCELLED,
+  "取色已取消\n", "取色已取消\n", "Color picker cancelled\n", "カラーピッカーをキャンセルしました\n",
+  "색상 추출이 취소되었습니다\n", "Pipette annulée\n", "Farbwähler abgebrochen\n",
+  "Cuentagotas cancelado\n")
+X(ERR_MISSING_VALUE,
+  "%s 后面缺少参数值\n", "%s 後面缺少參數值\n", "%s needs a value\n", "%s に値がありません\n",
+  "%s 뒤에 값이 없습니다\n", "%s : valeur manquante\n", "%s braucht einen Wert\n", "%s necesita un valor\n")
+X(ERR_UNKNOWN_ARG,
+  "不认识的参数：%s（用 CapGo help 查看用法）\n", "未知的參數：%s（用 CapGo help 查看用法）\n",
+  "Unknown option: %s (see CapGo help)\n", "不明なオプション：%s（使い方は CapGo help）\n",
+  "알 수 없는 옵션: %s (CapGo help 참고)\n", "Option inconnue : %s (voir CapGo help)\n",
+  "Unbekannte Option: %s (siehe CapGo help)\n", "Opción desconocida: %s (ver CapGo help)\n")
+X(PRIVACY_DONE,
+  "已打码 %d 处：%s\n", "已打碼 %d 處：%s\n", "Masked %d region(s): %s\n",
+  "%d 箇所をマスクしました：%s\n", "%d개 영역 가림: %s\n", "%d zone(s) masquée(s) : %s\n",
+  "%d Bereich(e) unkenntlich gemacht: %s\n", "%d zona(s) ocultada(s): %s\n")
+X(REC_DONE,
+  "已保存录屏：%s\n", "已儲存錄影：%s\n", "Recording saved: %s\n",
+  "録画を保存しました：%s\n", "녹화 저장됨: %s\n", "Enregistrement enregistré : %s\n",
+  "Aufnahme gespeichert: %s\n", "Grabación guardada: %s\n")
+X(REC_STARTED,
+  "已开始录屏：%s\n", "已開始錄影：%s\n", "Recording started: %s\n",
+  "録画を開始しました：%s\n", "녹화 시작됨: %s\n", "Enregistrement démarré : %s\n",
+  "Aufnahme gestartet: %s\n", "Grabación iniciada: %s\n")
+X(ANNOTATE_DONE,
+  "已应用 %d 项标注：%s\n", "已套用 %d 項標註：%s\n", "Applied %d annotation(s): %s\n",
+  "%d 件の注釈を適用しました：%s\n", "주석 %d개 적용됨: %s\n", "%d annotation(s) appliquée(s) : %s\n",
+  "%d Anmerkung(en) angewendet: %s\n", "%d anotación(es) aplicada(s): %s\n")
+X(SCROLL_DONE,
+  "已拼接 %d×%d（%d 步）：%s\n", "已拼接 %d×%d（%d 步）：%s\n", "Stitched %d×%d (%d steps): %s\n",
+  "%d×%d を結合しました（%d ステップ）：%s\n", "%d×%d 병합됨 (%d단계): %s\n",
+  "Assemblé %d×%d (%d étapes) : %s\n", "%d×%d zusammengefügt (%d Schritte): %s\n",
+  "Unido %d×%d (%d pasos): %s\n")
+X(ERR_DURATION,
+  "--duration 必须是 1 到 300 之间的整数秒\n", "--duration 必須是 1 到 300 之間的整數秒\n",
+  "--duration must be an integer between 1 and 300 seconds\n", "--duration は 1〜300 の整数秒で指定してください\n",
+  "--duration은 1~300 사이의 정수(초)여야 합니다\n", "--duration doit être un entier entre 1 et 300 secondes\n",
+  "--duration muss eine Ganzzahl zwischen 1 und 300 Sekunden sein\n", "--duration debe ser un entero entre 1 y 300 segundos\n")
+X(ERR_FPS,
+  "--fps 必须是 5 到 60 之间的整数\n", "--fps 必須是 5 到 60 之間的整數\n",
+  "--fps must be an integer between 5 and 60\n", "--fps は 5〜60 の整数で指定してください\n",
+  "--fps는 5~60 사이의 정수여야 합니다\n", "--fps doit être un entier entre 5 et 60\n",
+  "--fps muss eine Ganzzahl zwischen 5 und 60 sein\n", "--fps debe ser un entero entre 5 y 60\n")
+X(ERR_AUDIO,
+  "--audio 只支持 off、sys、mic 或 both\n", "--audio 僅支援 off、sys、mic 或 both\n",
+  "--audio must be off, sys, mic, or both\n", "--audio は off / sys / mic / both のいずれかを指定してください\n",
+  "--audio는 off, sys, mic 또는 both여야 합니다\n", "--audio doit valoir off, sys, mic ou both\n",
+  "--audio muss off, sys, mic oder both sein\n", "--audio debe ser off, sys, mic o both\n")
+X(ERR_REC_BUSY,
+  "已有命令行录屏正在进行，请先 --stop\n", "已有命令列錄影正在進行，請先 --stop\n",
+  "A CLI recording is already running; stop it first with --stop\n",
+  "CLI 録画がすでに実行中です。先に --stop で終了してください\n",
+  "CLI 녹화가 이미 실행 중입니다. 먼저 --stop으로 중지하세요\n",
+  "Un enregistrement CLI est déjà en cours ; arrêtez-le avec --stop\n",
+  "Eine CLI-Aufnahme läuft bereits; erst mit --stop beenden\n",
+  "Ya hay una grabación CLI en curso; deténla primero con --stop\n")
+X(ERR_REC_NONE,
+  "当前没有正在进行的命令行录屏\n", "目前沒有正在進行的命令列錄影\n",
+  "No active CLI recording\n", "実行中の CLI 録画はありません\n",
+  "실행 중인 CLI 녹화가 없습니다\n", "Aucun enregistrement CLI en cours\n",
+  "Keine aktive CLI-Aufnahme\n", "No hay ninguna grabación CLI activa\n")
+X(ERR_BAD_SPEC,
+  "标注规格无效或无法读取 JSON\n", "標註規格無效或無法讀取 JSON\n",
+  "Invalid annotation spec JSON\n", "注釈 JSON の形式が不正か読み込めません\n",
+  "잘못된 주석 JSON 사양입니다\n", "Spécification JSON d'annotation invalide\n",
+  "Ungültige JSON-Spezifikation für Anmerkungen\n", "Especificación JSON de anotación no válida\n")
+X(ERR_SCROLL_SMALL,
+  "滚动截图区域宽高至少需要 32×32 像素\n", "捲動截圖區域寬高至少需要 32×32 像素\n",
+  "Scroll region must be at least 32×32 pixels\n", "スクロール範囲は 32×32 ピクセル以上必要です\n",
+  "스크롤 영역은 최소 32×32 픽셀이어야 합니다\n", "La zone de défilement doit faire au moins 32×32 pixels\n",
+  "Der Scrollbereich muss mindestens 32×32 Pixel groß sein\n", "La región de desplazamiento debe medir al menos 32×32 píxeles\n")
+X(ERR_SCROLL_POINT,
+  "滚动点必须位于截图区域内，且坐标在 -32768 到 32767 之间\n", "捲動點必須位於截圖區域內，且座標在 -32768 到 32767 之間\n",
+  "Scroll point must be inside the capture region, with coordinates from -32768 to 32767\n",
+  "スクロール位置は撮影範囲内で、座標は -32768〜32767 にしてください\n",
+  "스크롤 지점은 캡처 영역 안에 있어야 하며 좌표는 -32768~32767이어야 합니다\n",
+  "Le point de défilement doit être dans la zone capturée, avec des coordonnées de -32768 à 32767\n",
+  "Der Scrollpunkt muss im Aufnahmebereich liegen, mit Koordinaten von -32768 bis 32767\n",
+  "El punto de desplazamiento debe estar en la región de captura, con coordenadas de -32768 a 32767\n")
+X(ERR_SCROLL_TARGET,
+  "滚动目标已变化、移动或滚动点被遮挡，请保持目标可见后重试\n", "捲動目標已變更、移動或捲動點被遮擋，請保持目標可見後重試\n",
+  "Scroll target changed, moved, or the scroll point is covered; keep the target visible and retry\n",
+  "対象が変更・移動したか、スクロール位置が隠れています。対象を表示して再試行してください\n",
+  "스크롤 대상이 변경 또는 이동했거나 스크롤 지점이 가려졌습니다. 대상을 표시한 후 다시 시도하세요\n",
+  "La cible a changé, bougé ou le point de défilement est masqué ; gardez la cible visible et réessayez\n",
+  "Scrollziel geändert, verschoben oder Scrollpunkt verdeckt; Ziel sichtbar halten und erneut versuchen\n",
+  "El destino cambió, se movió o el punto está cubierto; mantén el destino visible y reintenta\n")
+X(ERR_SCROLL_INPUT,
+  "无法向目标发送滚轮消息，已停止；不会改用全局鼠标输入\n", "無法向目標傳送滾輪訊息，已停止；不會改用全域滑鼠輸入\n",
+  "Could not send a wheel message to the target; stopped without global mouse input\n",
+  "対象にホイールメッセージを送信できません。グローバル入力に切り替えず停止しました\n",
+  "대상에 휠 메시지를 보낼 수 없어 중지했습니다. 전역 마우스 입력으로 전환하지 않습니다\n",
+  "Impossible d'envoyer le message à la cible ; arrêt sans entrée souris globale\n",
+  "Mausradnachricht an das Ziel fehlgeschlagen; ohne globale Mauseingabe gestoppt\n",
+  "No se pudo enviar el mensaje al destino; detenido sin entrada global del ratón\n")
+X(ERR_SCROLL_LOST,
+  "滚动截图拼接丢失，已停止且未保存不完整长图\n", "捲動截圖拼接遺失，已停止且未儲存不完整長圖\n",
+  "Scroll stitching lost alignment; stopped without saving an incomplete image\n",
+  "スクロール画像の結合に失敗しました。不完全な画像は保存せず停止しました\n",
+  "스크롤 이미지 정렬에 실패하여 중지했습니다. 불완전한 이미지는 저장하지 않았습니다\n",
+  "Alignement du défilement perdu ; arrêt sans sauvegarder d'image incomplète\n",
+  "Ausrichtung beim Zusammenfügen verloren; ohne unvollständiges Bild gestoppt\n",
+  "Se perdió la alineación; detenido sin guardar una imagen incompleta\n")
+X(ERR_SCROLL_PROGRESS,
+  "未拼接出超出首屏的内容，目标可能不支持滚轮消息、已在边界或因完全遮挡暂停重绘；未保存长图\n",
+  "未拼接出超出首屏的內容，目標可能不支援滾輪訊息、已在邊界或因完全遮擋暫停重繪；未儲存長圖\n",
+  "No content beyond the first viewport; target may not support wheel messages, is at a boundary, or paused redrawing while fully covered; no image saved\n",
+  "最初の画面を超える内容がありません。対象が未対応、端に達している、または完全に隠れて再描画が停止している可能性があります。画像は保存しませんでした\n",
+  "첫 화면을 넘는 내용이 없습니다. 대상이 휠 메시지를 지원하지 않거나 경계에 있거나 완전히 가려져 다시 그리기를 일시 중지했을 수 있습니다. 저장하지 않았습니다\n",
+  "Aucun contenu au-delà du premier écran ; cible incompatible, déjà à la limite ou redessin suspendu lorsqu'elle est entièrement masquée ; aucune image sauvegardée\n",
+  "Kein Inhalt über das erste Sichtfeld hinaus; Ziel unterstützt Mausradnachrichten nicht, ist am Rand oder pausiert das Neuzeichnen bei vollständiger Verdeckung; kein Bild gespeichert\n",
+  "Sin contenido más allá de la primera vista; destino incompatible, en el límite o con el redibujado pausado al estar totalmente cubierto; no se guardó imagen\n")
+X(ERR_BAD_RECT,
+  "--rect 的格式是 X,Y,宽,高，例如 --rect 0,0,800,600\n", "--rect 的格式是 X,Y,寬,高，例如 --rect 0,0,800,600\n",
+  "--rect takes X,Y,width,height, e.g. --rect 0,0,800,600\n",
+  "--rect の形式は X,Y,幅,高さ です（例：--rect 0,0,800,600）\n",
+  "--rect 형식은 X,Y,너비,높이입니다 (예: --rect 0,0,800,600)\n",
+  "--rect attend X,Y,largeur,hauteur, ex. --rect 0,0,800,600\n",
+  "--rect erwartet X,Y,Breite,Höhe, z. B. --rect 0,0,800,600\n",
+  "--rect usa X,Y,ancho,alto, p. ej. --rect 0,0,800,600\n")
+X(ERR_BAD_POINT,
+  "--scroll-at 的格式是 X,Y，例如 --scroll-at 500,400\n", "--scroll-at 的格式是 X,Y，例如 --scroll-at 500,400\n",
+  "--scroll-at takes X,Y, e.g. --scroll-at 500,400\n",
+  "--scroll-at の形式は X,Y です（例：--scroll-at 500,400）\n",
+  "--scroll-at 형식은 X,Y입니다 (예: --scroll-at 500,400)\n",
+  "--scroll-at attend X,Y, ex. --scroll-at 500,400\n",
+  "--scroll-at erwartet X,Y, z. B. --scroll-at 500,400\n",
+  "--scroll-at usa X,Y, p. ej. --scroll-at 500,400\n")
+X(ERR_SCROLL_STEPS,
+  "--steps 必须是 1 到 500 之间的整数\n", "--steps 必須是 1 到 500 之間的整數\n",
+  "--steps must be an integer between 1 and 500\n", "--steps は 1〜500 の整数で指定してください\n",
+  "--steps는 1~500 사이의 정수여야 합니다\n", "--steps doit être un entier entre 1 et 500\n",
+  "--steps muss eine Ganzzahl zwischen 1 und 500 sein\n", "--steps debe ser un entero entre 1 y 500\n")
+X(ERR_SCROLL_DELAY,
+  "--delay 必须是 50 到 5000 之间的整数毫秒\n", "--delay 必須是 50 到 5000 之間的整數毫秒\n",
+  "--delay must be an integer between 50 and 5000 ms\n", "--delay は 50〜5000 の整数ミリ秒で指定してください\n",
+  "--delay는 50~5000 사이의 정수(ms)여야 합니다\n", "--delay doit être un entier entre 50 et 5000 ms\n",
+  "--delay muss eine Ganzzahl zwischen 50 und 5000 ms sein\n", "--delay debe ser un entero entre 50 y 5000 ms\n")
+X(ERR_SCROLL_WHEEL,
+  "--wheel 必须是 -50 到 50 之间的非零整数\n", "--wheel 必須是 -50 到 50 之間的非零整數\n",
+  "--wheel must be a non-zero integer between -50 and 50\n", "--wheel は -50〜50 の 0 以外の整数で指定してください\n",
+  "--wheel은 -50~50 사이의 0이 아닌 정수여야 합니다\n", "--wheel doit être un entier non nul entre -50 et 50\n",
+  "--wheel muss eine Ganzzahl ungleich 0 zwischen -50 und 50 sein\n", "--wheel debe ser un entero distinto de cero entre -50 y 50\n")
+X(ERR_MAX_HEIGHT,
+  "--max-height 必须是 64 到 32000 之间的整数\n", "--max-height 必須是 64 到 32000 之間的整數\n",
+  "--max-height must be an integer between 64 and 32000\n", "--max-height は 64〜32000 の整数で指定してください\n",
+  "--max-height는 64~32000 사이의 정수여야 합니다\n", "--max-height doit être un entier entre 64 et 32000\n",
+  "--max-height muss eine Ganzzahl zwischen 64 und 32000 sein\n", "--max-height debe ser un entero entre 64 y 32000\n")
 #endif

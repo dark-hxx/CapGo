@@ -8,10 +8,12 @@ typedef struct {
     int w, h;
     int ox, oy; /* the drawing coordinate of px[0] */
 } Pix;
-enum { LOOK_PLAIN, LOOK_LINK, LOOK_BOX, LOOK_MUTED }; /* GWLP_USERDATA of a preference control */
+enum { LOOK_PLAIN, LOOK_LINK, LOOK_BOX, LOOK_MUTED, LOOK_PRIMARY, LOOK_DANGER, LOOK_DISCLOSE }; /* GWLP_USERDATA of a preference control */
 static const WCHAR kTextWidth[] = L"CapGo.text.width"; /* a switch's label, when its help button follows it */
+static const WCHAR kRowIcon[] = L"CapGo.row.icon";     /* optional 1-based tool/agent icon on a switch row */
+static const WCHAR kExpanded[] = L"CapGo.expanded";    /* non-null when a disclosure button is expanded */
 static struct {
-    COLORREF paper, rail, ink, muted, field, selected, card, line, accent, sel_accent, on_accent, off;
+    COLORREF paper, rail, ink, muted, field, selected, card, line, accent, sel_accent, on_accent, off, danger;
     HBRUSH paper_brush, rail_brush, field_brush, card_brush;
     HDC button_dc;
     HBITMAP button_bitmap;
@@ -19,7 +21,7 @@ static struct {
     int button_w, button_h;
     Pix pix; /* where owner drawing lands now */
     bool painting;
-    HFONT title, heading, body, nav_sel;
+    HFONT title, heading, body, nav_sel, small, small_sel, mono;
     HWND wave, hover, flip;
     Ripple ripple;
     double last_ink, flip_began;
@@ -29,7 +31,7 @@ static struct {
 static const int kPageIcon[PG_COUNT] = {
     [PG_GENERAL] = IC_SLIDERS,   [PG_CAPTURE] = IC_CAPTURE, [PG_TOOLBAR] = IC_PEN,   [PG_PIN] = IC_PIN,
     [PG_RECORD] = IC_VIDEO,      [PG_PICKER] = IC_EYEDROPPER, [PG_OCR] = IC_OCR,     [PG_TRANSLATE] = IC_TRANSLATE,
-    [PG_HOTKEYS] = IC_KEYBOARD,  [PG_UPDATE] = IC_REFRESH,  [PG_ABOUT] = IC_INFO,
+    [PG_AGENT] = IC_AGENT,       [PG_HOTKEYS] = IC_KEYBOARD,  [PG_ABOUT] = IC_INFO,
 };
 _Static_assert(COUNTOF(kPageIcon) == PG_COUNT, "one icon per page");
 static COLORREF ground(HWND h); /* the color a control stands on (preferences_pages.inc) */
@@ -68,6 +70,7 @@ static void pref_palette(void)
         style.muted = style.line = style.off = GetSysColor(COLOR_GRAYTEXT);
         style.accent = style.selected = GetSysColor(COLOR_HIGHLIGHT);
         style.sel_accent = style.on_accent = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        style.danger = style.ink;
     } else if (dark) {
         style.rail = RGB(37, 37, 39);
         style.paper = RGB(28, 28, 30);
@@ -81,6 +84,7 @@ static void pref_palette(void)
         style.selected = tone(style.rail, style.accent, 46);
         style.sel_accent = RGB(140, 200, 255);
         style.on_accent = RGB(255, 255, 255);
+        style.danger = RGB(255, 105, 97);
     } else {
         style.rail = RGB(237, 237, 240);
         style.paper = RGB(245, 245, 247);
@@ -94,6 +98,7 @@ static void pref_palette(void)
         style.selected = tone(style.rail, style.accent, 30);
         style.sel_accent = RGB(0, 95, 184);
         style.on_accent = RGB(255, 255, 255);
+        style.danger = RGB(215, 0, 21);
     }
     HBRUSH *brushes[] = {&style.paper_brush, &style.rail_brush, &style.field_brush, &style.card_brush};
     COLORREF colors[] = {style.paper, style.rail, style.field, style.card};
@@ -133,6 +138,22 @@ static void pref_fonts(HWND h)
     if (style.title)
         DeleteObject(style.title);
     style.title = CreateFontIndirectW(&lf);
+    lf.lfHeight = -dip(h, 12);
+    lf.lfWeight = FW_NORMAL;
+    if (style.small)
+        DeleteObject(style.small);
+    style.small = CreateFontIndirectW(&lf);
+    lf.lfWeight = FW_SEMIBOLD;
+    if (style.small_sel)
+        DeleteObject(style.small_sel);
+    style.small_sel = CreateFontIndirectW(&lf);
+    LOGFONTW mlf = lf;
+    lstrcpynW(mlf.lfFaceName, L"Consolas", LF_FACESIZE);
+    mlf.lfHeight = -dip(h, 13);
+    mlf.lfWeight = FW_NORMAL;
+    if (style.mono)
+        DeleteObject(style.mono);
+    style.mono = CreateFontIndirectW(&mlf);
 }
 /* GDI's rounded rectangle, for what is not composed (the scroll bar's thumb). */
 static void shape(HDC dc, RECT r, int radius, COLORREF color)
@@ -417,8 +438,27 @@ static void draw_pref_button(HWND h, HDC dc)
         focus_radius = dip(h, 7);
         focus_color = style.high ? style.ink : style.sel_accent;
     } else if (check && look != LOOK_BOX) {
+        int icon = (int)(INT_PTR)GetPropW(h, kRowIcon) - 1;
         HANDLE width = GetPropW(h, kTextWidth);
-        RECT label = {0, 0, width ? (int)(INT_PTR)width : r.right - dip(h, 52), r.bottom};
+        int tleft = 0;
+        if (icon >= 0) {
+            int well = dip(h, 28), top = (r.bottom - well) / 2;
+            COLORREF wbg = style.high ? bg
+                                      : tone(bg, checked ? style.accent : style.ink,
+                                             style.dark ? (checked ? 36 : 14) : (checked ? 20 : 6));
+            px_round(0.f, (float)top, (float)well, (float)(top + well), (float)dip(h, 7), wbg);
+            if (style.high)
+                px_shape(0.f, (float)top, (float)well, (float)(top + well), (float)dip(h, 7), 1.f, fg);
+            int side = dip(h, 16), ix = (well - side) / 2;
+            RECT glyph = {ix, 0, ix + side, r.bottom};
+            COLORREF ic_fg = style.high ? fg
+                             : !enabled ? style.muted
+                             : checked  ? style.sel_accent
+                                        : tone(bg, style.ink, style.dark ? 190 : 185);
+            pref_icon(glyph, icon, ic_fg);
+            tleft = well + dip(h, 10);
+        }
+        RECT label = {tleft, 0, width ? (int)(INT_PTR)width : r.right - dip(h, 52), r.bottom};
         text_in(dc, text, label, fg, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
         int g = dip(h, 3), sw = dip(h, 40), sh = dip(h, 24), top = (r.bottom - sh) / 2;
         RECT track = {0, 0, r.right - g, r.bottom}; /* room for the ring on its right */
@@ -439,20 +479,54 @@ static void draw_pref_button(HWND h, HDC dc)
             RECT mark = {r.right - side, (r.bottom - side) / 2, r.right, (r.bottom - side) / 2 + side};
             px_check(mark, MAXI(1.4f, dip(h, 20) / 10.f), enabled ? style.accent : style.muted);
         }
-    } else if (look == LOOK_LINK) {
+    } else if (look == LOOK_LINK || look == LOOK_DISCLOSE) {
         if (pushed)
             px_round(0.f, 0.f, (float)r.right, (float)r.bottom, (float)dip(h, 6), tone(bg, style.ink, 14));
+        else if (look == LOOK_DISCLOSE && hot)
+            px_round(0.f, 0.f, (float)r.right, (float)r.bottom, (float)dip(h, 6),
+                     tone(bg, style.ink, style.dark ? 12 : 8));
         RECT label = {0, 0, r.right - dip(h, 22), r.bottom};
         text_in(dc, text, label, fg, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
         float cx = (float)(r.right - dip(h, 6)), cy = r.bottom / 2.f, d = (float)dip(h, 4), w = MAXI(1.f, dip(h, 16) / 10.f);
-        px_line(cx - d, cy - d, cx, cy, w, style.muted);
-        px_line(cx, cy, cx - d, cy + d, w, style.muted);
-    } else {
-        COLORREF face = bg == style.card ? style.field : style.card;
-        if (pushed)
-            face = tone(face, style.ink, 30);
+        if (look == LOOK_DISCLOSE && GetPropW(h, kExpanded) != NULL) {
+            px_line(cx - d * 1.5f, cy - d * .5f, cx - d * .5f, cy + d * .5f, w, style.muted);
+            px_line(cx - d * .5f, cy + d * .5f, cx + d * .5f, cy - d * .5f, w, style.muted);
+        } else {
+            px_line(cx - d, cy - d, cx, cy, w, style.muted);
+            px_line(cx, cy, cx - d, cy + d, w, style.muted);
+        }
+    } else if (look == LOOK_PRIMARY) {
+        COLORREF face = style.accent;
+        if (!enabled)
+            face = tone(bg, style.accent, 90);
+        else if (pushed)
+            face = tone(face, style.ink, 45);
         else if (hot)
-            face = tone(face, style.ink, 12);
+            face = tone(face, RGB(255, 255, 255), 24);
+        float rad = (float)dip(h, 7);
+        px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad, face);
+        if (style.high)
+            px_shape(0.f, 0.f, (float)r.right, (float)r.bottom, rad, 1.f, style.ink);
+        ink_wave(h, dc, r, face);
+        RECT label = r;
+        InflateRect(&label, -dip(h, 8), 0);
+        SelectObject(dc, style.nav_sel ? style.nav_sel : style.body);
+        COLORREF pfg = enabled ? style.on_accent : tone(face, style.on_accent, 180);
+        text_in(dc, text, label, pfg, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    } else {
+        bool danger = look == LOOK_DANGER;
+        COLORREF face = bg == style.card ? style.field : style.card;
+        if (danger && enabled) {
+            if (pushed)
+                face = tone(face, style.danger, style.dark ? 65 : 38);
+            else if (hot)
+                face = tone(face, style.danger, style.dark ? 40 : 22);
+        } else {
+            if (pushed)
+                face = tone(face, style.ink, 30);
+            else if (hot)
+                face = tone(face, style.ink, 12);
+        }
         float rad = (float)dip(h, 7);
         if (bg != style.card && !style.dark) {
             px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad, tone(style.line, style.ink, 20));
@@ -462,7 +536,7 @@ static void draw_pref_button(HWND h, HDC dc)
         ink_wave(h, dc, r, face);
         RECT label = r;
         InflateRect(&label, -dip(h, 8), 0);
-        text_in(dc, text, label, fg, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+        text_in(dc, text, label, danger && enabled ? style.danger : fg, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
     }
     if (focus)
         focus_ring(h, dc, focus_box, focus_radius, focus_color);
@@ -618,6 +692,8 @@ static LRESULT CALLBACK pref_button_proc(HWND h, UINT m, WPARAM w, LPARAM l, UIN
         if (style.flip == h)
             style.flip = NULL;
         RemovePropW(h, kTextWidth);
+        RemovePropW(h, kRowIcon);
+        RemovePropW(h, kExpanded);
     }
     /* Only input and BM_CLICK turn a switch; BM_SETCHECK from code jumps. */
     bool turns = sw && (m == WM_LBUTTONUP || m == WM_KEYUP || m == BM_CLICK);

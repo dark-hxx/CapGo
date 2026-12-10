@@ -28,6 +28,7 @@
  * on standard output): for scripts. */
 #include "ocr.h"
 #include "privacy.h"
+#include "draw.h"
 #include "ov_style.h"
 #include "translate.h"
 #include "translate_picture.h"
@@ -1539,40 +1540,234 @@ static DWORD WINAPI pipe_thread(void *arg)
     return 0;
 }
 
-/* CapGo.exe --ocr-file <picture> [--tab]: the text on standard output */
-static int ocr_file(int argc, WCHAR **argv)
+static void write_utf8_out(const WCHAR *p, int len)
 {
-    Img img;
-    OcrOut out;
-    if (argc < 3 || !image_load(argv[2], &img))
-        return EXIT_USAGE;
-    Str text = {0};
-    bool good = (!ocr_installed() && !ocr_packed()) ? ocr_system_read(img.px, img.w, img.w, img.h, &out) : ocr_run(img.px, img.w, img.w, img.h, 1.0f, false, &out);
-    if (good && !(argc > 3 && arg_eq(argv[3], L"--tab") && ocr_table(&out, img.px, img.w, img.w, img.h, &text)))
-        ocr_text(&out, L' ', &text);
-    img_destroy(&img);
-    if (!good)
-        return EXIT_FAIL;
-    str_add(&text, L"\r\n");
-    int n = WideCharToMultiByte(CP_UTF8, 0, text.p, text.n, NULL, 0, NULL, NULL);
-    char *u = mem_alloc((size_t)n + 1);
+    if (!p || len <= 0)
+        return;
+    int n = WideCharToMultiByte(CP_UTF8, 0, p, len, NULL, 0, NULL, NULL);
+    char *u = n > 0 ? mem_alloc((size_t)n + 1) : NULL;
     DWORD wrote;
     if (u) {
-        WideCharToMultiByte(CP_UTF8, 0, text.p, text.n, u, n, NULL, NULL);
+        WideCharToMultiByte(CP_UTF8, 0, p, len, u, n, NULL, NULL);
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), u, (DWORD)n, &wrote, NULL);
+        mem_free(u);
     }
-    mem_free(u);
+}
+
+static void ocr_file_err(bool json, int code, const WCHAR *kind, const WCHAR *msg)
+{
+    if (!json) {
+        if (msg && *msg)
+            write_utf8_out(msg, lstrlenW(msg));
+        return;
+    }
+    Str clean = {0}, j = {0};
+    int mlen = msg ? lstrlenW(msg) : 0;
+    while (mlen > 0 && (msg[mlen - 1] == L'\n' || msg[mlen - 1] == L'\r'))
+        mlen--;
+    if (mlen > 0)
+        str_addn(&clean, msg, mlen);
+    str_addf(&j, L"{\"ok\":false,\"code\":%d,\"error\":", code);
+    str_add_json(&j, kind);
+    str_add(&j, L",\"message\":");
+    str_add_json(&j, clean.p ? clean.p : L"");
+    str_add(&j, L"}\n");
+    write_utf8_out(j.p, j.n);
+    str_free(&clean);
+    str_free(&j);
+}
+
+/* CapGo.exe --ocr-file <picture> [--tab] [--json]: the text or JSON on standard output */
+static int ocr_file(int argc, WCHAR **argv)
+{
+    bool tab = false, json = false, bad = argc < 3;
+    for (int i = 3; i < argc; i++) {
+        if (arg_eq(argv[i], L"--tab") && !tab)
+            tab = true;
+        else if (arg_eq(argv[i], L"--json") && !json)
+            json = true;
+        else
+            bad = true;
+    }
+    if (bad) {
+        ocr_file_err(json, EXIT_USAGE, L"usage", L"Invalid --ocr-file arguments\n");
+        return EXIT_USAGE;
+    }
+    bool system = !ocr_installed() && !ocr_packed();
+    if (system && !ocr_system_probe()) {
+        ocr_file_err(json, EXIT_FAIL, L"ocr_missing", T(ERR_OCR_MISSING));
+        return EXIT_FAIL;
+    }
+    Img img;
+    if (!image_load(argv[2], &img)) {
+        Str msg = {0};
+        str_addf(&msg, T(ERR_READ_IMAGE), argv[2]);
+        ocr_file_err(json, EXIT_FAIL, L"read_image", msg.p ? msg.p : L"");
+        str_free(&msg);
+        return EXIT_FAIL;
+    }
+    OcrOut out = {0};
+    Str text = {0};
+    int iw = img.w, ih = img.h;
+    bool good = system ? ocr_system_read(img.px, img.w, img.w, img.h, &out)
+                       : ocr_run(img.px, img.w, img.w, img.h, 1.0f, false, &out);
+    if (good && !(tab && ocr_table(&out, img.px, img.w, img.w, img.h, &text)))
+        ocr_text(&out, L' ', &text);
+    img_destroy(&img);
+    if (!good) {
+        const WCHAR *err = ocr_error();
+        ocr_file_err(json, EXIT_FAIL, L"ocr_failed", (err && *err) ? err : L"OCR failed\n");
+        str_free(&text);
+        return EXIT_FAIL;
+    }
+    if (json) {
+        Str j = {0};
+        str_add(&j, L"{\"ok\":true,\"text\":");
+        str_add_json(&j, text.p ? text.p : L"");
+        str_add(&j, L",\"blocks\":[");
+        for (int i = 0; i < out.n; i++) {
+            const OcrLine *l = &out.line[i];
+            if (i)
+                str_add(&j, L",");
+            str_add(&j, L"{\"text\":");
+            Str lt = {0};
+            if (out.chars.p && l->len > 0)
+                str_addn(&lt, out.chars.p + l->text, l->len);
+            str_add_json(&j, lt.p ? lt.p : L"");
+            str_free(&lt);
+            int sc = CLAMPI((int)(l->score * 100.0f + 0.5f), 0, 100);
+            str_addf(&j, L",\"score\":%d.%02d,\"row\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
+                     sc / 100, sc % 100, l->row, (int)l->rc.left, (int)l->rc.top,
+                     (int)(l->rc.right - l->rc.left), (int)(l->rc.bottom - l->rc.top));
+        }
+        str_addf(&j, L"],\"width\":%d,\"height\":%d,\"find_ms\":", iw, ih);
+        str_add_ms(&j, out.ms_find);
+        str_add(&j, L",\"read_ms\":");
+        str_add_ms(&j, out.ms_read);
+        str_add(&j, L"}\n");
+        write_utf8_out(j.p, j.n);
+        str_free(&j);
+        str_free(&text);
+        ocr_free(&out);
+        return EXIT_OK;
+    }
+    str_add(&text, L"\r\n");
+    write_utf8_out(text.p, text.n);
     int lines = out.n;
     str_free(&text);
     ocr_free(&out);
     return lines ? EXIT_OK : EXIT_NOTHING;
 }
 
+/* CapGo.exe --privacy-file <in> <out> [--whole-line] [--blur] [--json]: mask sensitive text/avatars. */
+static int privacy_file(int argc, WCHAR **argv)
+{
+    bool whole_line = false, blur = false, json = false, bad = argc < 4;
+    for (int i = 4; i < argc; i++) {
+        if (arg_eq(argv[i], L"--whole-line") && !whole_line)
+            whole_line = true;
+        else if (arg_eq(argv[i], L"--blur") && !blur)
+            blur = true;
+        else if (arg_eq(argv[i], L"--json") && !json)
+            json = true;
+        else
+            bad = true;
+    }
+    if (bad) {
+        ocr_file_err(json, EXIT_USAGE, L"usage", L"Invalid --privacy-file arguments\n");
+        return EXIT_USAGE;
+    }
+    if (!ocr_installed() && !ocr_packed()) {
+        ocr_file_err(json, EXIT_FAIL, L"ocr_missing", T(ERR_OCR_MISSING));
+        return EXIT_FAIL;
+    }
+    Img img;
+    if (!image_load(argv[2], &img)) {
+        Str msg = {0};
+        str_addf(&msg, T(ERR_READ_IMAGE), argv[2]);
+        ocr_file_err(json, EXIT_FAIL, L"read_image", msg.p ? msg.p : L"");
+        str_free(&msg);
+        return EXIT_FAIL;
+    }
+    OcrOut out = {0};
+    int iw = img.w, ih = img.h;
+    bool good = ocr_run(img.px, img.w, img.w, img.h, 1.0f, !whole_line, &out);
+    if (!good) {
+        const WCHAR *err = ocr_error();
+        img_destroy(&img);
+        ocr_file_err(json, EXIT_FAIL, L"ocr_failed", (err && *err) ? err : L"OCR failed\n");
+        return EXIT_FAIL;
+    }
+    PrivacyMasks *masks = mem_alloc(sizeof *masks);
+    int nmasks = masks ? privacy_detect(&img, &out, whole_line, masks) : -1;
+    ocr_free(&out);
+    if (nmasks < 0) {
+        mem_free(masks);
+        img_destroy(&img);
+        ocr_file_err(json, EXIT_FAIL, L"privacy_failed", L"Privacy detection failed\n");
+        return EXIT_FAIL;
+    }
+    size_t npx = (size_t)iw * (size_t)ih;
+    uint32_t *orig_px = mem_alloc(npx * 4);
+    if (orig_px)
+        memcpy(orig_px, img.px, npx * 4);
+    Surf dst = surf_img(&img, 0, 0);
+    Surf src = orig_px ? (Surf){orig_px, iw, 0, 0, {0, 0, iw, ih}} : dst;
+    for (int i = 0; i < nmasks; i++) {
+        RECT r = masks->rect[i];
+        int blk = privacy_block(r);
+        if (blur)
+            d_gaussian_blur(&dst, &src, r, blk);
+        else
+            d_mosaic(&dst, &src, r, blk);
+    }
+    mem_free(orig_px);
+    for (size_t i = 0; i < npx; i++)
+        img.px[i] |= 0xFF000000u;
+    bool saved = image_save(argv[3], img.px, iw, iw, ih);
+    img_destroy(&img);
+    if (!saved) {
+        mem_free(masks);
+        Str msg = {0};
+        str_addf(&msg, T(SAVE_FAILED), argv[3]);
+        ocr_file_err(json, EXIT_FAIL, L"save_failed", msg.p ? msg.p : L"");
+        str_free(&msg);
+        return EXIT_FAIL;
+    }
+    if (json) {
+        Str j = {0};
+        str_add(&j, L"{\"ok\":true,\"path\":");
+        str_add_json(&j, argv[3]);
+        str_addf(&j, L",\"masks\":%d,\"blur\":%s,\"whole_line\":%s,\"width\":%d,\"height\":%d,\"boxes\":[",
+                 nmasks, blur ? L"true" : L"false", whole_line ? L"true" : L"false", iw, ih);
+        for (int i = 0; i < nmasks; i++) {
+            RECT r = masks->rect[i];
+            if (i) str_add(&j, L",");
+            str_addf(&j, L"{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
+                     (int)r.left, (int)r.top, (int)(r.right - r.left), (int)(r.bottom - r.top));
+        }
+        str_add(&j, L"]}\n");
+        write_utf8_out(j.p, j.n);
+        str_free(&j);
+    } else {
+        Str m = {0};
+        str_addf(&m, T(PRIVACY_DONE), nmasks, argv[3]);
+        write_utf8_out(m.p, m.n);
+        str_free(&m);
+    }
+    mem_free(masks);
+    return EXIT_OK;
+}
+
 /* CapGo.exe --ocr: load the module, then do what comes down the pipe */
 int ocr_helper(int argc, WCHAR **argv)
 {
+    if (argc > 1 && arg_eq(argv[1], L"--ocr-check"))
+        return (ocr_installed() || ocr_packed()) ? EXIT_OK : EXIT_FAIL;
     if (argc > 1 && arg_eq(argv[1], L"--ocr-file"))
         return ocr_file(argc, argv);
+    if (argc > 1 && arg_eq(argv[1], L"--privacy-file"))
+        return privacy_file(argc, argv);
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = hub_proc;
     wc.hInstance = GetModuleHandleW(NULL);

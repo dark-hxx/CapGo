@@ -10,7 +10,7 @@ try {
         'src/present.S', 'src/shot.S', 'src/draw.S', 'src/blur.c', 'src/pin.c', 'src/image.S', 'src/image_clip.c', 'src/config.c',
         'src/ripple.c', 'src/ruler.c', 'src/ruler_win.c', 'src/settings.c', 'src/update.c', 'src/http.c', 'src/translate.c', 'src/translate_providers.c', 'src/translate_config.c', 'src/translate_ui.c', 'src/translate_picture.c', 'src/translate_layout.c', 'src/line2para.c', 'src/translate_offline.c', 'src/module_archive.c', 'src/json.c',
         'src/uninstall.c', 'src/util.c', 'src/ipc.c', 'src/lang.c', 'src/crt.c', 'src/ocr.c', 'src/ocr_system.c',
-        'src/ocr_ui.c', 'src/privacy.c', 'src/ocr_table.c', 'src/ocr_get.c', 'src/scroll.c', 'src/scroll_edit.c', 'src/snap.c',
+        'src/ocr_ui.c', 'src/privacy.c', 'src/annotate.c', 'src/ocr_table.c', 'src/ocr_get.c', 'src/scroll.c', 'src/scroll_edit.c', 'src/snap.c',
         'src/rec_av.c', 'src/ov_style.c', 'src/ov_arrow.c', 'src/ov_more.c', 'src/icons.c')
     & gcc @flags '-Wl,--subsystem,console' -o build/tray-check/check.exe @sources `
         -nostdlib -nostartfiles -e start '-Wl,--gc-sections' -lkernel32 -luser32 -lgdi32 -ldwmapi -limm32 -luuid -lgcc

@@ -207,6 +207,38 @@ ICONS = [
      '<circle cx="12" cy="12" r="9.5" />'
      '<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />'
      '<path d="M11.9 17h.2" />'),
+    ("IC_AGENT", "bot",
+     '<path d="M12 8V4H8" />'
+     '<rect width="16" height="12" x="4" y="8" rx="2" />'
+     '<path d="M2 14h2" /><path d="M20 14h2" />'
+     '<path d="M15 13v2" /><path d="M9 13v2" />'),
+    ("IC_AG_AGENTS", "agents-hub",
+     '<circle cx="12" cy="4.5" r="2" />'
+     '<circle cx="5" cy="18" r="2" />'
+     '<circle cx="19" cy="18" r="2" />'
+     '<circle cx="12" cy="12" r="2.5" />'
+     '<path d="M12 6.5v3" />'
+     '<path d="M9.8 13.4 6.6 16.6" />'
+     '<path d="M14.2 13.4 17.4 16.6" />'),
+    ("IC_AG_CLAUDE", "claude-starburst",
+     '<path d="M12 3v6" /><path d="M12 15v6" />'
+     '<path d="M3 12h6" /><path d="M15 12h6" />'
+     '<path d="m5.6 5.6 4.3 4.3" /><path d="m14.1 14.1 4.3 4.3" />'
+     '<path d="m18.4 5.6-4.3 4.3" /><path d="m9.9 14.1-4.3 4.3" />'),
+    ("IC_AG_CURSOR", "cursor-cube",
+     '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />'
+     '<path d="m3.3 7 8.7 5 8.7-5" /><path d="M12 22V12" />'),
+    ("IC_AG_AGY", "antigravity-orbit",
+     '<path d="M5.5 19.5 12 4.5l6.5 15" />'
+     '<path d="M3.5 14.5C7 17 15 15.5 21 10.5" />'
+     '<path d="M8.5 14h5" />'),
+    ("IC_AG_CODEX", "codex-code",
+     '<rect width="18" height="16" x="3" y="4" rx="2.5" />'
+     '<path d="m9.5 9.5-3 2.5 3 2.5" />'
+     '<path d="m14.5 9.5 3 2.5-3 2.5" />'),
+    ("IC_AG_GROK", "grok-slash",
+     '<path d="M18.5 5.5A8.5 8.5 0 1 0 19.8 14" />'
+     '<path d="M4.5 19.5 19.5 4.5" />'),
 ]
 
 

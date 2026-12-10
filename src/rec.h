@@ -6,6 +6,9 @@
 #include "common.h"
 
 #define REC_CLASS L"CapGo.recorder"
+#ifndef REC_CLI_CLASS
+#define REC_CLI_CLASS L"CapGo.rec.cli"
+#endif
 #define REC_WM_PAUSE (WM_APP + 30)
 #define REC_WM_STOP  (WM_APP + 31)
 #define REC_WM_STATE (WM_APP + 32)
@@ -30,3 +33,4 @@ HRESULT rec_session_run(const RecParams *p, HANDLE stop, HANDLE pause, int max_m
 
 int rec_test_main(int argc, WCHAR **argv); /* CapGo.exe --record-test x y w h seconds out.{mp4,gif} */
 int rec_main(int argc, WCHAR **argv);      /* CapGo.exe --record x y w h out.mp4 */
+int rec_cli_main(int argc, WCHAR **argv);  /* CapGo.exe --record-cli ... */

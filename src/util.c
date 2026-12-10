@@ -1,6 +1,9 @@
 /* Small helpers shared by every module (and by the console client). */
 #include "common.h"
 #include <stdarg.h>
+#ifndef SETUP
+#include <dwmapi.h>
+#endif
 
 void *mem_alloc(size_t n)
 {
@@ -269,6 +272,121 @@ bool arg_eq(const WCHAR *a, const WCHAR *b)
 {
     return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
 }
+
+#ifndef SETUP
+bool wcs_icontains(const WCHAR *haystack, const WCHAR *needle)
+{
+    if (!needle || !*needle)
+        return true;
+    if (!haystack)
+        return false;
+    int hlen = (int)wcslen(haystack);
+    int nlen = (int)wcslen(needle);
+    for (int i = 0; i <= hlen - nlen; i++)
+        if (CompareStringOrdinal(haystack + i, nlen, needle, nlen, TRUE) == CSTR_EQUAL)
+            return true;
+    return false;
+}
+
+typedef HRESULT(WINAPI *PFN_DwmGetWindowAttribute)(HWND, DWORD, PVOID, DWORD);
+
+static PFN_DwmGetWindowAttribute dwm_attr_fn(void)
+{
+    static PFN_DwmGetWindowAttribute fn;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        HMODULE h = LoadLibraryW(L"dwmapi.dll");
+        if (h)
+            fn = (PFN_DwmGetWindowAttribute)(void *)GetProcAddress(h, "DwmGetWindowAttribute");
+    }
+    return fn;
+}
+
+bool win_rect(HWND w, RECT *rc)
+{
+    PFN_DwmGetWindowAttribute dwm = dwm_attr_fn();
+    if (dwm && SUCCEEDED(dwm(w, DWMWA_EXTENDED_FRAME_BOUNDS, rc, sizeof *rc)))
+        return true;
+    return GetWindowRect(w, rc) != 0;
+}
+
+int win_enum(WinInfo **out)
+{
+    static const WCHAR *const shell[] = {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"};
+    *out = NULL;
+    PFN_DwmGetWindowAttribute dwm = dwm_attr_fn();
+    HWND fg = GetForegroundWindow();
+    DWORD self = GetCurrentProcessId();
+    int count = 0, cap = 0;
+    WinInfo *list = NULL;
+    for (HWND w = GetTopWindow(NULL); w; w = GetWindow(w, GW_HWNDNEXT)) {
+        LONG ex = GetWindowLongW(w, GWL_EXSTYLE);
+        if (!IsWindowVisible(w) || (ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)))
+            continue;
+        DWORD cloaked = 0;
+        if (dwm && SUCCEEDED(dwm(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
+            continue;
+        BYTE alpha = 255;
+        DWORD how = 0;
+        if ((ex & WS_EX_LAYERED) && GetLayeredWindowAttributes(w, NULL, &alpha, &how) && (how & LWA_ALPHA) && !alpha)
+            continue;
+        WCHAR cls[32] = L"";
+        GetClassNameW(w, cls, COUNTOF(cls));
+        bool is_shell = false;
+        for (int i = 0; i < COUNTOF(shell); i++)
+            if (!lstrcmpW(cls, shell[i]))
+                is_shell = true;
+        if (is_shell)
+            continue;
+        WCHAR title[256] = L"";
+        if (!GetWindowTextW(w, title, COUNTOF(title)) || !title[0])
+            continue;
+        bool minimized = IsIconic(w) != 0;
+        RECT r = {0};
+        if (!minimized && (!win_rect(w, &r) || rect_empty(&r)))
+            continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (pid == self)
+            continue;
+        if (!lstrcmpW(cls, L"ApplicationFrameWindow")) {
+            HWND core = FindWindowExW(w, NULL, L"Windows.UI.Core.CoreWindow", NULL);
+            if (core)
+                GetWindowThreadProcessId(core, &pid);
+        }
+        WCHAR proc_path[MAX_PATH] = L"";
+        DWORD pn = MAX_PATH;
+        HANDLE hp = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+        bool known = hp && QueryFullProcessImageNameW(hp, 0, proc_path, &pn);
+        if (hp)
+            CloseHandle(hp);
+        const WCHAR *base = known ? wcsrchr(proc_path, L'\\') : NULL;
+        const WCHAR *proc_name = !known ? L"" : base ? base + 1 : proc_path;
+        if (count == cap) {
+            int ncap = cap ? cap * 2 : 64;
+            WinInfo *nl = mem_grow(list, (size_t)ncap * sizeof *nl);
+            if (!nl) {
+                mem_free(list);
+                return 0;
+            }
+            list = nl;
+            cap = ncap;
+        }
+        WinInfo *wi = &list[count++];
+        memset(wi, 0, sizeof *wi);
+        wi->hwnd = w;
+        wi->pid = pid;
+        wi->rc = r;
+        wi->active = w == fg;
+        wi->minimized = minimized;
+        lstrcpynW(wi->title, title, COUNTOF(wi->title));
+        lstrcpynW(wi->process, proc_name, COUNTOF(wi->process));
+    }
+    *out = list;
+    return count;
+}
+#endif
 
 /* ---- DPI ----------------------------------------------------------------- */
 

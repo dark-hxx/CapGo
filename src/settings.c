@@ -44,11 +44,18 @@ typedef LRESULT(WINAPI *PFN_DefSubclassProc)(HWND, UINT, WPARAM, LPARAM);
 #define WM_APP_OCR_PROGRESS (WM_APP + 25) /* wParam = percent */
 #define WM_APP_OCR_DONE (WM_APP + 26)     /* wParam = OCR_GET_... */
 #define WM_APP_SAVE_FAILED (WM_APP + 27)  /* CapGo.ini could not be written */
+#define WM_APP_LAYOUT_PAGES (WM_APP + 28)
+#define WM_APP_TR_TEST_DONE (WM_APP + 29)
 
-enum { PG_GENERAL, PG_CAPTURE, PG_TOOLBAR, PG_PIN, PG_RECORD, PG_PICKER, PG_OCR, PG_TRANSLATE, PG_HOTKEYS, PG_UPDATE, PG_ABOUT, PG_COUNT };
+enum { PG_GENERAL, PG_CAPTURE, PG_TOOLBAR, PG_PIN, PG_RECORD, PG_PICKER, PG_OCR, PG_TRANSLATE, PG_AGENT, PG_HOTKEYS, PG_ABOUT, PG_COUNT };
 static const int kTabLabels[PG_COUNT] = {S_TAB_GENERAL, S_TAB_CAPTURE, S_TAB_TOOLBAR, S_G_PINS_GROUP, S_P_RECORD, S_P_PICKER,
-                                         S_TAB_OCR, S_TR_TRANSLATE, S_TAB_HOTKEYS, S_TAB_UPDATE,   S_TAB_ABOUT};
+                                         S_TAB_OCR, S_TR_TRANSLATE, S_TAB_AGENT, S_TAB_HOTKEYS, S_TAB_ABOUT};
 static const WCHAR kViewport[] = L"CapGo.settings.viewport";
+
+typedef struct {
+    int id, type;
+    WCHAR name[96], subtitle[160];
+} TrListItem;
 
 static struct {
     HINSTANCE inst;
@@ -56,6 +63,8 @@ static struct {
     HWND dlg, viewport, page[PG_COUNT];
     HWND nav[PG_COUNT], scroll_bar;
     WCHAR ini_path[MAX_PATH], shared_path[MAX_PATH], ocr_state[160];
+    WCHAR agent_cli_path[MAX_PATH], agent_cli_dir[MAX_PATH], agent_path_state[160], agent_skill_summary[64];
+    bool agent_cli_exists, agent_in_path;
     int active_page, last_width, page_width[PG_COUNT], page_height[PG_COUNT];
     SIZE natural_window, page_size;
     UINT natural_dpi;
@@ -75,12 +84,20 @@ static struct {
     bool small_download;
     bool ocr_busy;   /* the text recognition module is being downloaded */
     bool ocr_auto;   /* opened to download it: begin at once */
+    bool update_auto;/* opened via `--settings update`: check updates at once */
     bool portable;   /* the program by itself, not installed */
     volatile LONG ocr_cancel;
     POINT at;        /* where it was */
+    bool tr_modal, tr_is_draft, tr_clear_key, tr_adv_open, tr_testing, tr_loading;
+    int tr_default_id, tr_list_count, tr_list_sel, tr_list_hover, tr_list_hover_part;
+    unsigned tr_test_gen;
+    HANDLE tr_test_cancel;
+    TrListItem tr_items[TR_SERVICES + 4];
+    TrService tr_cur;
+    WCHAR tr_source[32], tr_target[32];
+    WCHAR tr_endpoint_preview[512], tr_status[256];
 } S;
 
-#define WM_APP_LAYOUT_PAGES (WM_APP + 28)
 static HWND pref_tip, tip_anchor;
 static void show_tip(HWND anchor, const WCHAR *msg, bool timed);
 static void hide_tip(void);
@@ -89,9 +106,18 @@ static int pref_alert(const WCHAR *text, bool ask);
 static bool apply_toolbar(void);
 static void refresh_toolbar_ui(void);
 static void set_toolbar_tab(int tab);
+static int toollist_row_height(HWND h);
 static void layout_pages(void);
 static void select_page(int i);
 static void populate_page(int i);
+static void add_pref_tip(HWND page, int field, const WCHAR *text);
+static void look(HWND h, int value);
+static void tr_test_cancel_now(void);
+static void tr_init_state(void);
+static void tr_fill_form(HWND page);
+static void tr_apply_theme_edits(void);
+static void tr_test_done(void *job_ptr);
+static bool tr_handle_command(HWND page, int id, int code, HWND ctl);
 
 /* ---- talking to the background process ------------------------------------ */
 
@@ -891,12 +917,17 @@ static bool g_relaunch; /* updated: reopen this window from the new exe */
 
 static void upd_status(const WCHAR *t)
 {
-    SetDlgItemTextW(S.page[PG_UPDATE], IDC_U_STATUS, t);
+    HWND u = S.page[PG_ABOUT];
+    if (!u)
+        return;
+    SetDlgItemTextW(u, IDC_U_STATUS, t);
+    S.page_width[PG_ABOUT] = 0;
+    layout_pages();
 }
 
 static void upd_buttons(bool check, bool install)
 {
-    HWND u = S.page[PG_UPDATE], f = GetFocus();
+    HWND u = S.page[PG_ABOUT], f = GetFocus();
     if ((!check && f == GetDlgItem(u, IDC_U_CHECK)) || (!install && f == GetDlgItem(u, IDC_U_INSTALL)))
         SendMessageW(S.dlg, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(u, IDC_U_AUTO), TRUE); /* keep Esc/Tab working */
     EnableWindow(GetDlgItem(u, IDC_U_CHECK), check);
@@ -1082,7 +1113,8 @@ static void ocr_show(void)
     SetDlgItemTextW(o, IDC_O_INSTALL, S.ocr_busy ? T(O_CANCEL_BTN) : T(O_INSTALL_BTN));
     bool install = !S.portable && (S.ocr_busy ? !S.ocr_cancel : !there), remove = !S.portable && !S.ocr_busy && there && !packed;
     if ((!install && f == GetDlgItem(o, IDC_O_INSTALL)) || (!remove && f == GetDlgItem(o, IDC_O_REMOVE)))
-        SendMessageW(S.dlg, WM_NEXTDLGCTL, (WPARAM)S.nav[PG_OCR], TRUE); /* keep Esc/Tab working */
+        if (S.nav[PG_OCR])
+            SendMessageW(S.dlg, WM_NEXTDLGCTL, (WPARAM)S.nav[PG_OCR], TRUE); /* keep Esc/Tab working */
     EnableWindow(GetDlgItem(o, IDC_O_INSTALL), install);
     EnableWindow(GetDlgItem(o, IDC_O_REMOVE), remove);
     EnableWindow(GetDlgItem(o, IDC_O_MODEL), !S.ocr_busy || (S.small_download && !S.ocr_cancel));
@@ -1154,6 +1186,297 @@ static void ensure_ini(WCHAR *path)
 /* Another language: keep it, tell the background process, and show this window
  * again in it, where it was. A dialog is laid out once, for the font it is created
  * with, so it is not changed in place. */
+/* ---- AI Agent CLI PATH & bundled SKILL.md management ---- */
+
+static const struct {
+    const WCHAR *name;
+    const WCHAR *rel_dir;
+} kAgentSkills[6] = {
+    {L".agents", L".agents\\skills\\capgo"},
+    {L"Claude Code", L".claude\\skills\\capgo"},
+    {L"Cursor", L".cursor\\skills\\capgo"},
+    {L"Antigravity (agy)", L".gemini\\config\\skills\\capgo"},
+    {L"Codex", L".codex\\skills\\capgo"},
+    {L"Grok", L".grok\\skills\\capgo"},
+};
+
+#ifndef AGENT_HOME_DIR
+static bool agent_home_dir(WCHAR *out, int cap)
+{
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", out, (DWORD)cap);
+    if (n && n < (DWORD)cap)
+        return true;
+    if (S.folder && SUCCEEDED(S.folder(NULL, CSIDL_PROFILE, NULL, 0, out)) && out[0])
+        return true;
+    return false;
+}
+#endif
+
+static bool agent_ensure_dirs(const WCHAR *dir)
+{
+    WCHAR tmp[MAX_PATH * 2];
+    int len = lstrlenW(dir);
+    if (len <= 0 || len >= COUNTOF(tmp))
+        return false;
+    lstrcpynW(tmp, dir, COUNTOF(tmp));
+    int i = 0;
+    if (tmp[0] && tmp[1] == L':' && (tmp[2] == L'\\' || tmp[2] == L'/'))
+        i = 3;
+    else if (tmp[0] == L'\\' && tmp[1] == L'\\')
+        i = 2;
+    for (; tmp[i]; i++) {
+        if (tmp[i] == L'\\' || tmp[i] == L'/') {
+            WCHAR sep = tmp[i];
+            tmp[i] = 0;
+            if (tmp[0])
+                CreateDirectoryW(tmp, NULL);
+            tmp[i] = sep;
+        }
+    }
+    CreateDirectoryW(tmp, NULL);
+    DWORD attr = GetFileAttributesW(tmp);
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+static bool agent_skill_paths(int idx, WCHAR *dir_out, int dir_cap, WCHAR *file_out, int file_cap)
+{
+    if (idx < 0 || idx >= COUNTOF(kAgentSkills))
+        return false;
+    WCHAR home[MAX_PATH];
+    if (!agent_home_dir(home, COUNTOF(home)))
+        return false;
+    int hlen = lstrlenW(home);
+    while (hlen > 0 && (home[hlen - 1] == L'\\' || home[hlen - 1] == L'/'))
+        home[--hlen] = 0;
+    if (hlen + lstrlenW(kAgentSkills[idx].rel_dir) + 12 >= dir_cap ||
+        hlen + lstrlenW(kAgentSkills[idx].rel_dir) + 12 >= file_cap)
+        return false;
+    wsprintfW(dir_out, L"%s\\%s", home, kAgentSkills[idx].rel_dir);
+    wsprintfW(file_out, L"%s\\SKILL.md", dir_out);
+    return true;
+}
+
+static bool agent_skill_installed(int idx)
+{
+    WCHAR dir[MAX_PATH * 2], file[MAX_PATH * 2];
+    if (!agent_skill_paths(idx, dir, COUNTOF(dir), file, COUNTOF(file)))
+        return false;
+    DWORD attr = GetFileAttributesW(file);
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static bool agent_skill_set(int idx, bool install, WCHAR *file_out, int file_cap)
+{
+    WCHAR dir[MAX_PATH * 2], file[MAX_PATH * 2];
+    if (!agent_skill_paths(idx, dir, COUNTOF(dir), file, COUNTOF(file)))
+        return false;
+    if (file_out && file_cap > 0)
+        lstrcpynW(file_out, file, file_cap);
+    if (!install) {
+        DWORD attr = GetFileAttributesW(file);
+        if (attr != INVALID_FILE_ATTRIBUTES && !DeleteFileW(file))
+            return false;
+        RemoveDirectoryW(dir);
+        return true;
+    }
+    HRSRC rs = FindResourceW(S.inst, MAKEINTRESOURCEW(IDR_AGENT_SKILL), RT_RCDATA);
+    HGLOBAL hg = rs ? LoadResource(S.inst, rs) : NULL;
+    const void *data = hg ? LockResource(hg) : NULL;
+    DWORD sz = rs ? SizeofResource(S.inst, rs) : 0;
+    if (!data || !sz || !agent_ensure_dirs(dir))
+        return false;
+    HANDLE f = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD wr = 0;
+    bool ok = WriteFile(f, data, sz, &wr, NULL) && wr == sz;
+    CloseHandle(f);
+    return ok;
+}
+
+static void agent_norm_dir(const WCHAR *s, int len, WCHAR *out, int cap)
+{
+    int i = 0;
+    while (i < len && (s[i] == L' ' || s[i] == L'\t' || s[i] == L'"'))
+        i++;
+    while (len > i && (s[len - 1] == L' ' || s[len - 1] == L'\t' || s[len - 1] == L'"'))
+        len--;
+    while (len > i && (s[len - 1] == L'\\' || s[len - 1] == L'/')) {
+        if (len - i == 3 && s[i + 1] == L':')
+            break;
+        len--;
+    }
+    int n = MINI(cap - 1, len - i);
+    if (n > 0)
+        memcpy(out, s + i, (size_t)n * sizeof(WCHAR));
+    out[n > 0 ? n : 0] = 0;
+}
+
+static bool agent_path_edit(bool write, bool add, bool *out_present)
+{
+    typedef LSTATUS(WINAPI *PFN_RegOpenKeyExW)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY);
+    typedef LSTATUS(WINAPI *PFN_RegQueryValueExW)(HKEY, LPCWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+    typedef LSTATUS(WINAPI *PFN_RegSetValueExW)(HKEY, LPCWSTR, DWORD, DWORD, const BYTE *, DWORD);
+    typedef LSTATUS(WINAPI *PFN_RegCloseKey)(HKEY);
+
+    if (out_present)
+        *out_present = false;
+    if (!S.agent_cli_dir[0])
+        return false;
+    HMODULE adv = LoadLibraryW(L"advapi32.dll");
+    if (!adv)
+        return false;
+    PFN_RegOpenKeyExW reg_open = (PFN_RegOpenKeyExW)(void *)GetProcAddress(adv, "RegOpenKeyExW");
+    PFN_RegQueryValueExW reg_query = (PFN_RegQueryValueExW)(void *)GetProcAddress(adv, "RegQueryValueExW");
+    PFN_RegSetValueExW reg_set = (PFN_RegSetValueExW)(void *)GetProcAddress(adv, "RegSetValueExW");
+    PFN_RegCloseKey reg_close = (PFN_RegCloseKey)(void *)GetProcAddress(adv, "RegCloseKey");
+    if (!reg_open || !reg_query || !reg_set || !reg_close) {
+        FreeLibrary(adv);
+        return false;
+    }
+
+    HKEY hk = NULL;
+    LSTATUS st = reg_open(HKEY_CURRENT_USER, L"Environment", 0, write ? (KEY_READ | KEY_WRITE) : KEY_READ, &hk);
+    if (st != ERROR_SUCCESS) {
+        FreeLibrary(adv);
+        return false;
+    }
+
+    DWORD type = 0, cb = 0;
+    st = reg_query(hk, L"Path", NULL, &type, NULL, &cb);
+    WCHAR *buf = NULL;
+    if (st == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && cb > 0 && cb < (1u << 20)) {
+        buf = mem_alloc(cb + sizeof(WCHAR) * 2);
+        if (!buf || reg_query(hk, L"Path", NULL, &type, (LPBYTE)buf, &cb) != ERROR_SUCCESS) {
+            mem_free(buf);
+            reg_close(hk);
+            FreeLibrary(adv);
+            return false;
+        }
+        buf[cb / sizeof(WCHAR)] = 0;
+    } else if (st != ERROR_FILE_NOT_FOUND) {
+        reg_close(hk);
+        FreeLibrary(adv);
+        return false;
+    }
+
+    WCHAR target[MAX_PATH];
+    agent_norm_dir(S.agent_cli_dir, lstrlenW(S.agent_cli_dir), target, COUNTOF(target));
+    bool found = false;
+    Str rebuilt = {0};
+
+    if (buf) {
+        const WCHAR *p = buf;
+        while (*p) {
+            const WCHAR *semi = wcschr(p, L';');
+            int seg_len = semi ? (int)(semi - p) : lstrlenW(p);
+            WCHAR norm[MAX_PATH * 2];
+            agent_norm_dir(p, seg_len, norm, COUNTOF(norm));
+            bool eq = norm[0] && lstrcmpiW(norm, target) == 0;
+            if (eq)
+                found = true;
+            if (write && norm[0] && !eq) {
+                if (rebuilt.n)
+                    str_add(&rebuilt, L";");
+                str_addn(&rebuilt, p, seg_len);
+            }
+            if (!semi)
+                break;
+            p = semi + 1;
+        }
+        mem_free(buf);
+    }
+
+    if (out_present)
+        *out_present = found;
+
+    bool ok = true;
+    if (write) {
+        if (add) {
+            if (rebuilt.n)
+                str_add(&rebuilt, L";");
+            str_add(&rebuilt, target);
+        }
+        const WCHAR *val = rebuilt.p ? rebuilt.p : L"";
+        DWORD vbytes = (DWORD)((lstrlenW(val) + 1) * sizeof(WCHAR));
+        ok = reg_set(hk, L"Path", 0, REG_EXPAND_SZ, (const BYTE *)val, vbytes) == ERROR_SUCCESS;
+        if (ok) {
+            if (out_present)
+                *out_present = add;
+            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"Environment", SMTO_ABORTIFHUNG, 500, NULL);
+        }
+    }
+
+    str_free(&rebuilt);
+    reg_close(hk);
+    FreeLibrary(adv);
+    return ok;
+}
+
+static void agent_sync_state(void)
+{
+    WCHAR exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, exe, COUNTOF(exe));
+    S.agent_cli_path[0] = 0;
+    S.agent_cli_dir[0] = 0;
+    S.agent_cli_exists = false;
+    if (n && n < COUNTOF(exe)) {
+        WCHAR *dot = wcsrchr(exe, L'.');
+        if (dot && (int)(dot - exe) + 5 <= COUNTOF(S.agent_cli_path)) {
+            lstrcpynW(S.agent_cli_path, exe, COUNTOF(S.agent_cli_path));
+            lstrcpyW(S.agent_cli_path + (dot - exe), L".com");
+            DWORD a = GetFileAttributesW(S.agent_cli_path);
+            S.agent_cli_exists = a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+        }
+        WCHAR *sl = wcsrchr(exe, L'\\');
+        if (sl && (int)(sl - exe) < COUNTOF(S.agent_cli_dir)) {
+            int dlen = (int)(sl - exe);
+            memcpy(S.agent_cli_dir, exe, (size_t)dlen * sizeof(WCHAR));
+            S.agent_cli_dir[dlen] = 0;
+        }
+    }
+    bool in_path = false;
+    agent_path_edit(false, false, &in_path);
+    S.agent_in_path = in_path;
+    const WCHAR *st = !S.agent_cli_exists ? T(AG_PATH_MISSING)
+                    : S.agent_in_path     ? T(AG_PATH_IN)
+                                          : T(AG_PATH_OUT);
+    lstrcpynW(S.agent_path_state, st, COUNTOF(S.agent_path_state));
+}
+
+static void agent_sync_summary(void)
+{
+    int installed = 0;
+    for (int i = 0; i < COUNTOF(kAgentSkills); i++)
+        if (agent_skill_installed(i))
+            installed++;
+    wsprintfW(S.agent_skill_summary, T(AG_SKILL_COUNT), installed, COUNTOF(kAgentSkills));
+}
+
+static void agent_refresh_ui(HWND page, bool reflow)
+{
+    agent_sync_state();
+    agent_sync_summary();
+    if (!page)
+        return;
+    SetDlgItemTextW(page, PREF_AGENT_PATH, S.agent_cli_path);
+    SetDlgItemTextW(page, PREF_AGENT_PATH_STATE, S.agent_path_state);
+    HWND pbtn = GetDlgItem(page, PREF_AGENT_PATH_BTN);
+    if (pbtn) {
+        SetWindowTextW(pbtn, S.agent_in_path ? T(AG_PATH_REMOVE) : T(AG_PATH_ADD));
+        look(pbtn, S.agent_in_path ? LOOK_PLAIN : LOOK_PRIMARY);
+        EnableWindow(pbtn, S.agent_cli_exists || S.agent_in_path);
+        InvalidateRect(pbtn, NULL, FALSE);
+    }
+    SetDlgItemTextW(page, PREF_AGENT_SKILL_SUMMARY, S.agent_skill_summary);
+    for (int i = 0; i < COUNTOF(kAgentSkills); i++)
+        CheckDlgButton(page, PREF_AG_SKILL_BASE + i, agent_skill_installed(i) ? BST_CHECKED : BST_UNCHECKED);
+    if (reflow) {
+        S.page_width[PG_AGENT] = 0;
+        layout_pages();
+    }
+}
+
 static void set_language(int lang)
 {
     int previous = lang_choice();
@@ -1259,6 +1582,7 @@ bool settings_set_switch(Config *cfg, int id, bool on)
     case IDC_PIN_TEXT: cfg->pin_text = on; break;
     case IDC_U_AUTO: cfg->auto_update = on; break;
     case IDC_EXIT_ASK: cfg->exit_ask = on; break;
+    case IDC_CLI_CAPTURE: cfg->cli_capture = on; break;
     case IDC_HK_FULLSCREEN: cfg->block_fullscreen = on; break;
     case IDC_ALSO_SAVE: cfg->also_save = on; break;
     case IDC_APP_NAME: cfg->app_name = on; break;
@@ -1295,12 +1619,14 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         int lang = (int)SendMessageW(ctl, CB_GETCURSEL, 0, 0) - 1; /* the first entry is LG_AUTO */
         if (code != CBN_SELCHANGE || lang == lang_choice())
             return;
-        if (S.busy || S.ocr_busy) /* a worker thread is about to report to this window */
+        if (S.busy || S.ocr_busy || S.tr_testing) /* a worker thread is about to report to this window */
             SendMessageW(ctl, CB_SETCURSEL, (WPARAM)(lang_choice() + 1), 0);
         else
             set_language(lang);
         return;
     }
+    if (page == S.page[PG_TRANSLATE] && tr_handle_command(page, id, code, ctl))
+        return;
     int *choice = id == IDC_THEME ? &S.cfg.theme : id == IDC_DETECT ? &S.cfg.detect : id == IDC_NAME ? &S.cfg.name
                  : id == IDC_APP_TITLE ? &S.cfg.app_title : id == PREF_PRIVACY_MODE ? &S.cfg.privacy_whole_line : NULL;
     if (choice) { /* a list of a setting's values, in their order */
@@ -1310,6 +1636,7 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             apply();
             if (id == IDC_THEME) {
                 pref_palette();
+                tr_apply_theme_edits();
                 RedrawWindow(S.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
             }
         }
@@ -1346,14 +1673,67 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             return;
         }
     }
+    if (id >= PREF_AG_SKILL_BASE && id < PREF_AG_SKILL_BASE + COUNTOF(kAgentSkills)) {
+        int idx = id - PREF_AG_SKILL_BASE;
+        bool want = IsDlgButtonChecked(page, id) == BST_CHECKED;
+        WCHAR dest[MAX_PATH * 2] = {0}, status[512];
+        if (agent_skill_set(idx, want, dest, COUNTOF(dest))) {
+            if (want) {
+                WCHAR head[MAX_PATH * 2];
+                lstrcpynW(head, dest, COUNTOF(head));
+                wsprintfW(status, T(AG_SKILL_INSTALLED), kAgentSkills[idx].name, head);
+            } else {
+                wsprintfW(status, T(AG_SKILL_REMOVED), kAgentSkills[idx].name);
+            }
+        } else {
+            wsprintfW(status, T(AG_SKILL_FAILED), kAgentSkills[idx].name);
+            CheckDlgButton(page, id, agent_skill_installed(idx) ? BST_CHECKED : BST_UNCHECKED);
+        }
+        SetDlgItemTextW(page, PREF_AGENT_STATUS, status);
+        agent_sync_summary();
+        SetDlgItemTextW(page, PREF_AGENT_SKILL_SUMMARY, S.agent_skill_summary);
+        S.page_width[PG_AGENT] = 0;
+        layout_pages();
+        return;
+    }
     switch (id) {
     case PREF_TOOL_FOLD:
         S.cfg.toolbar.fold = IsDlgButtonChecked(page, PREF_TOOL_FOLD) == BST_CHECKED;
         apply_toolbar();
         break;
-    case PREF_TRANSLATE:
-        translate_manage(S.dlg);
+    case PREF_AGENT_PATH_BTN: {
+        bool want_add = !S.agent_in_path;
+        bool ok = agent_path_edit(true, want_add, NULL);
+        SetDlgItemTextW(page, PREF_AGENT_STATUS,
+                        ok ? (want_add ? T(AG_PATH_ADDED) : T(AG_PATH_REMOVED)) : T(AG_PATH_FAILED));
+        agent_refresh_ui(page, true);
         break;
+    }
+    case PREF_AGENT_COPY_TEST:
+        clip_put_text(S.dlg, L"CapGo.com status --json");
+        show_tip(ctl, T(AG_COPIED), true);
+        break;
+    case PREF_AGENT_COPY_NPX:
+        clip_put_text(S.dlg, L"npx skills add dark-hxx/CapGo -g");
+        show_tip(ctl, T(AG_COPIED), true);
+        break;
+    case PREF_AGENT_INSTALL_ALL: {
+        int ok_count = 0, fail_idx = -1;
+        for (int i = 0; i < COUNTOF(kAgentSkills); i++) {
+            if (agent_skill_set(i, true, NULL, 0))
+                ok_count++;
+            else if (fail_idx < 0)
+                fail_idx = i;
+        }
+        WCHAR status[160];
+        if (ok_count == COUNTOF(kAgentSkills))
+            wsprintfW(status, T(AG_ALL_DONE), ok_count);
+        else
+            wsprintfW(status, T(AG_SKILL_FAILED), kAgentSkills[fail_idx >= 0 ? fail_idx : 0].name);
+        SetDlgItemTextW(page, PREF_AGENT_STATUS, status);
+        agent_refresh_ui(page, true);
+        break;
+    }
     case PREF_RECORD_KEYS:
     case PREF_PICK_KEYS:
         select_page(PG_HOTKEYS);
@@ -1565,12 +1945,13 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             CheckDlgButton(page, IDC_HK_FULLSCREEN, d.block_fullscreen ? BST_CHECKED : BST_UNCHECKED);
             S.cfg.block_apps[0] = 0;
             SetDlgItemTextW(page, PREF_APPS_EDIT, L"");
-        } else if (page == S.page[PG_UPDATE] && !S.portable) {
-            S.cfg.auto_update = d.auto_update;
-            CheckDlgButton(page, IDC_U_AUTO, d.auto_update ? BST_CHECKED : BST_UNCHECKED);
+        } else if (page == S.page[PG_AGENT]) {
+            S.cfg.cli_capture = d.cli_capture;
+            CheckDlgButton(page, IDC_CLI_CAPTURE, d.cli_capture ? BST_CHECKED : BST_UNCHECKED);
         }
         apply();
         pref_palette();
+        tr_apply_theme_edits();
         RedrawWindow(S.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
         break;
     }
@@ -1734,6 +2115,8 @@ static LRESULT CALLBACK hover_tip_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_
         show_tip(h, (const WCHAR *)text, false);
     else if ((m == WM_MOUSELEAVE || m == WM_LBUTTONDOWN || m == WM_NCDESTROY) && tip_anchor == h)
         hide_tip();
+    if (m == WM_NCDESTROY)
+        RemovePropW(h, L"CapGo.tip.bound");
     return S.subclass_default(h, m, w, l);
 }
 static void add_pref_tip(HWND page, int field, const WCHAR *text)
@@ -2121,12 +2504,21 @@ static LRESULT CALLBACK scroll_control(HWND h, UINT m, WPARAM wp, LPARAM lp, UIN
             return 0;
         }
     }
+    if (m == WM_KEYDOWN && wp == 'A' && GetKeyState(VK_CONTROL) < 0) {
+        WCHAR cls[16];
+        if (GetClassNameW(h, cls, COUNTOF(cls)) && arg_eq(cls, L"Edit")) {
+            SendMessageW(h, EM_SETSEL, 0, -1);
+            return 0;
+        }
+    }
     if (m == WM_SETFOCUS) {
         int cid = GetDlgCtrlID(h);
-        if (cid != PREF_TOOL_LIST && cid != PREF_ACTION_LIST && cid != PREF_TOOL_TABS && cid != PREF_TOOL_PREVIEW)
+        if (cid != PREF_TOOL_LIST && cid != PREF_ACTION_LIST && cid != PREF_TOOL_TABS && cid != PREF_TOOL_PREVIEW &&
+            cid != PREF_TR_LIST)
             reveal_control(h);
     }
-    if ((m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL) && !SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0) && scroll_wheel(m, wp))
+    if ((m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL) && !SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0) &&
+        GetDlgCtrlID(h) != TR_OPTIONS && scroll_wheel(m, wp))
         return 0;
     if (m == WM_KEYDOWN && (wp == VK_PRIOR || wp == VK_NEXT) &&
         !(SendMessageW(h, WM_GETDLGCODE, wp, 0) & (DLGC_WANTALLKEYS | DLGC_WANTARROWS | DLGC_WANTCHARS)) &&
@@ -2213,12 +2605,14 @@ static void toollist_split_tip(bool actions, int item, const WCHAR **name, int *
     }
 }
 
+static int toollist_row_height(HWND h) { return MAXI(1, dip(h, 42)); }
+
 static int toollist_seg_width(HWND h)
 {
     int w = dip(h, 42);
     HDC dc = GetDC(h);
     if (dc) {
-        HGDIOBJ old = SelectObject(dc, style.nav_sel ? style.nav_sel : style.body);
+        HGDIOBJ old = SelectObject(dc, style.small_sel ? style.small_sel : style.body);
         static const int labels[] = {S_P_TOOL_BAR, S_P_TOOL_MORE, S_P_TOOL_OFF, S_P_TOOL_SHOW};
         int mx = 0;
         for (int i = 0; i < COUNTOF(labels); i++) {
@@ -2229,7 +2623,7 @@ static int toollist_seg_width(HWND h)
         }
         SelectObject(dc, old);
         ReleaseDC(h, dc);
-        w = mx + dip(h, 14);
+        w = mx + dip(h, 16);
     }
     return CLAMPI(w, dip(h, 38), dip(h, 66));
 }
@@ -2237,7 +2631,7 @@ static int toollist_seg_width(HWND h)
 static RECT toollist_track_rect(HWND h, RECT row)
 {
     int nseg = S.cfg.toolbar.fold ? 3 : 2;
-    int sw = toollist_seg_width(h), ph = dip(h, 24), pad = dip(h, 2);
+    int sw = toollist_seg_width(h), ph = dip(h, 26), pad = dip(h, 2);
     int track_w = nseg * sw + pad * 2;
     int right = row.right - dip(h, 4);
     int top = row.top + (row.bottom - row.top - ph) / 2;
@@ -2264,7 +2658,7 @@ static int toollist_hit_part(HWND h, int row, int x)
 {
     RECT rc;
     GetClientRect(h, &rc);
-    RECT r = {0, 0, rc.right, dip(h, 38)};
+    RECT r = {0, 0, rc.right, toollist_row_height(h)};
     RECT sb = toollist_seg_rect(h, r, 0);
     if (x >= sb.left && x <= sb.right)
         return HIT_SEG_BAR;
@@ -2297,7 +2691,7 @@ static void reveal_tool_row(HWND h, int row)
     RECT view;
     if (!GetClientRect(S.viewport, &view))
         return;
-    int rh = MAXI(1, dip(h, 38));
+    int rh = toollist_row_height(h);
     RECT r = {0, row * rh, 1, (row + 1) * rh};
     MapWindowPoints(h, S.viewport, (POINT *)&r, 2);
     SCROLLINFO info;
@@ -2388,10 +2782,11 @@ static void draw_tool_row(HWND h, HDC dc, RECT row, int row_idx, int count, bool
 
     bool fold_on = S.cfg.toolbar.fold;
     RECT tr = toollist_track_rect(h, row);
-    float tr_r = (float)dip(h, 6);
-    COLORREF tr_bg = tone(bg, style.ink, style.dark ? 16 : 8);
+    float tr_r = (float)dip(h, 7);
+    COLORREF tr_bg = style.high ? style.paper : style.dark ? RGB(32, 32, 35) : RGB(240, 240, 244);
     px_round((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, tr_r, tr_bg);
-    px_shape((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, tr_r, 1.f, style.line);
+    if (style.high)
+        px_shape((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, tr_r, 1.f, style.ink);
 
     int active_seg = !enabled ? (fold_on ? 2 : 1) : (fold_on && folded) ? 1 : 0;
     int nseg = fold_on ? 3 : 2;
@@ -2407,22 +2802,32 @@ static void draw_tool_row(HWND h, HDC dc, RECT row, int row_idx, int count, bool
         RECT sr = toollist_seg_rect(h, row, s);
         bool is_act = s == active_seg;
         bool is_hot = hovered && hover_part == seg_parts[s];
-        float seg_r = (float)dip(h, 4);
+        float seg_r = (float)dip(h, 5);
         COLORREF fg = style.muted;
         if (is_act) {
-            COLORREF s_bg = s == 0 ? (style.high ? style.ink : style.accent)
-                          : (fold_on && s == 1) ? style.card
-                          : tone(bg, style.ink, style.dark ? 34 : 20);
+            COLORREF s_bg, s_bd;
+            if (s == 0) {
+                s_bg = style.high ? style.selected : tone(style.card, style.accent, style.dark ? 52 : 24);
+                s_bd = style.high ? style.ink : tone(style.card, style.accent, style.dark ? 95 : 65);
+                fg = style.high ? style.on_accent : style.sel_accent;
+            } else if (fold_on && s == 1) {
+                s_bg = style.dark ? RGB(66, 66, 70) : style.card;
+                s_bd = style.dark ? RGB(84, 84, 88) : tone(style.line, style.ink, 14);
+                fg = style.ink;
+            } else {
+                s_bg = style.dark ? RGB(54, 54, 58) : style.card;
+                s_bd = style.line;
+                fg = style.muted;
+            }
             px_round((float)sr.left, (float)sr.top, (float)sr.right, (float)sr.bottom, seg_r, s_bg);
-            if (fold_on && s == 1)
-                px_shape((float)sr.left, (float)sr.top, (float)sr.right, (float)sr.bottom, seg_r, 1.f, style.line);
-            fg = s == 0 ? (style.high ? style.paper : style.on_accent) : style.ink;
+            px_shape((float)sr.left, (float)sr.top, (float)sr.right, (float)sr.bottom, seg_r, 1.f, s_bd);
         } else if (is_hot) {
             px_round((float)sr.left, (float)sr.top, (float)sr.right, (float)sr.bottom, seg_r,
-                     tone(tr_bg, style.ink, style.dark ? 16 : 10));
+                     tone(tr_bg, style.ink, style.dark ? 14 : 9));
             fg = style.ink;
         }
-        SelectObject(dc, is_act && style.nav_sel ? style.nav_sel : style.body);
+        SelectObject(dc, is_act ? (style.small_sel ? style.small_sel : style.body)
+                                : (style.small ? style.small : style.body));
         SetTextColor(dc, fg);
         DrawTextW(dc, seg_txt[s], -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
@@ -2434,10 +2839,10 @@ static void draw_tool_row(HWND h, HDC dc, RECT row, int row_idx, int count, bool
             RECT br = b == 0 ? au : ad;
             bool can = b == 0 ? (row_idx > 0) : (row_idx < count - 1);
             bool bhot = can && hovered && hover_part == (b == 0 ? HIT_UP : HIT_DOWN);
-            COLORREF bbg = bhot ? tone(style.card, style.ink, style.dark ? 22 : 12) : style.card;
-            px_round((float)br.left, (float)br.top, (float)br.right, (float)br.bottom, (float)dip(h, 5), bbg);
-            px_shape((float)br.left, (float)br.top, (float)br.right, (float)br.bottom, (float)dip(h, 5), 1.f, style.line);
-            draw_micro_chevron(h, br, b == 1, can ? (bhot ? style.ink : style.muted) : tone(bbg, style.muted, 90));
+            if (bhot)
+                px_round((float)br.left, (float)br.top, (float)br.right, (float)br.bottom, (float)dip(h, 5),
+                         tone(bg, style.ink, style.dark ? 22 : 12));
+            draw_micro_chevron(h, br, b == 1, can ? (bhot ? style.ink : style.muted) : tone(bg, style.muted, 80));
         }
     }
 
@@ -2480,7 +2885,7 @@ static void draw_tool_list(HWND h, HDC dc)
     if (!st)
         return;
 
-    int rh = MAXI(1, dip(h, 38));
+    int rh = toollist_row_height(h);
     bool actions = is_action_list(h);
     int count = actions ? TB_ACT_COUNT : T_LAST;
     const uint8_t *src_order = list_order(h);
@@ -2502,9 +2907,11 @@ static void draw_tool_list(HWND h, HDC dc)
     bool show_key = show_focus(h);
     for (int i = 0; i < count; i++) {
         RECT row = {0, i * rh, rc.right, (i + 1) * rh};
-        if (i > 0) {
+        bool skip_div = (!st->dragging && (st->hover_row == i || st->hover_row == i - 1)) ||
+                        (st->dragging && (st->drag_dst == i || st->drag_dst == i - 1));
+        if (i > 0 && !skip_div) {
             SetDCBrushColor(dc, style.line);
-            FillRect(dc, &(RECT){0, row.top, rc.right, row.top + 1}, GetStockObject(DC_BRUSH));
+            FillRect(dc, &(RECT){dip(h, 4), row.top, rc.right - dip(h, 4), row.top + 1}, GetStockObject(DC_BRUSH));
         }
         if (st->dragging && i == st->drag_dst) {
             px_round((float)row.left, (float)row.top + 1.f, (float)row.right, (float)row.bottom - 1.f,
@@ -2544,7 +2951,7 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!st)
         return DefWindowProcW(h, m, wp, lp);
 
-    int rh = MAXI(1, dip(h, 38));
+    int rh = toollist_row_height(h);
     int count = list_count(h);
     track_key_focus(m, wp);
     switch (m) {
@@ -3123,9 +3530,10 @@ static void draw_tool_tabs(HWND h, HDC dc)
         return;
 
     float rad = (float)dip(h, 8);
-    COLORREF track = tone(style.paper, style.ink, style.dark ? 18 : 10);
+    COLORREF track = style.high ? style.paper : style.dark ? RGB(34, 34, 37) : RGB(236, 236, 240);
     px_round((float)rc.left, (float)rc.top, (float)rc.right, (float)rc.bottom, rad, track);
-    px_shape((float)rc.left, (float)rc.top, (float)rc.right, (float)rc.bottom, rad, 1.f, style.line);
+    if (style.high)
+        px_shape((float)rc.left, (float)rc.top, (float)rc.right, (float)rc.bottom, rad, 1.f, style.ink);
 
     int pad = dip(h, 3);
     int half = ((rc.right - rc.left) - 2 * pad) / 2;
@@ -3138,7 +3546,8 @@ static void draw_tool_tabs(HWND h, HDC dc)
         bool hot = !active && st->hover == t;
         if (active) {
             px_round((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, (float)dip(h, 6), style.card);
-            px_shape((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, (float)dip(h, 6), 1.f, style.line);
+            px_shape((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, (float)dip(h, 6), 1.f,
+                     style.high ? style.ink : tone(style.line, style.ink, style.dark ? 16 : 10));
         } else if (hot) {
             px_round((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, (float)dip(h, 6),
                      tone(track, style.ink, style.dark ? 16 : 8));
@@ -3244,6 +3653,921 @@ static LRESULT CALLBACK tooltabs_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, m, wp, lp);
 }
 
+static void tr_apply_theme_edits(void)
+{
+    HWND p = S.page[PG_TRANSLATE];
+    HWND ed = p ? GetDlgItem(p, TR_OPTIONS) : NULL;
+    if (!ed)
+        return;
+    HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
+    PFN_SetWindowTheme set_theme = ux ? (PFN_SetWindowTheme)(void *)GetProcAddress(ux, "SetWindowTheme") : NULL;
+    if (set_theme)
+        set_theme(ed, style.dark && !style.high ? L"DarkMode_Explorer" : L"Explorer", NULL);
+}
+
+static void tr_test_cancel_now(void)
+{
+    if (S.tr_test_cancel) {
+        SetEvent(S.tr_test_cancel);
+        CloseHandle(S.tr_test_cancel);
+        S.tr_test_cancel = NULL;
+    }
+    S.tr_testing = false;
+    S.tr_test_gen++;
+}
+
+static void tr_make_subtitle(const TrService *s, WCHAR *out, int cap)
+{
+    if (s->type == TR_GOOGLE)
+        lstrcpynW(out, T(TR_GOOGLE_SUB), cap);
+    else if (s->type == TR_OFFLINE)
+        lstrcpynW(out, T(TR_OFFLINE_SUB), cap);
+    else if (s->type == TR_CHAT) {
+        if (s->model[0]) {
+            lstrcpynW(out, L"Chat Completions \x00B7 ", cap);
+            int n = lstrlenW(out);
+            if (n < cap - 1)
+                lstrcpynW(out + n, s->model, cap - n);
+        } else {
+            lstrcpynW(out, L"Chat Completions", cap);
+        }
+    } else {
+        lstrcpynW(out, tr_provider_name(s->type), cap);
+    }
+}
+
+static void tr_update_endpoint_preview(const TrService *s)
+{
+    S.tr_endpoint_preview[0] = 0;
+    if (s->type != TR_CHAT || !s->url[0])
+        return;
+    Str url = {0};
+    tr_endpoint(s, &url);
+    if (url.p && url.n) {
+        const WCHAR *fmt = T(TR_ENDPOINT_PREFIX);
+        const WCHAR *pct = fmt ? wcsstr(fmt, L"%s") : NULL;
+        if (pct) {
+            int pre = (int)(pct - fmt);
+            int n = MINI(pre, COUNTOF(S.tr_endpoint_preview) - 1);
+            memcpy(S.tr_endpoint_preview, fmt, (size_t)n * sizeof(WCHAR));
+            S.tr_endpoint_preview[n] = 0;
+            int rem = COUNTOF(S.tr_endpoint_preview) - 1 - n;
+            if (rem > 0)
+                lstrcpynW(S.tr_endpoint_preview + n, url.p, rem + 1);
+            int cur = lstrlenW(S.tr_endpoint_preview);
+            int post_rem = COUNTOF(S.tr_endpoint_preview) - 1 - cur;
+            if (post_rem > 0)
+                lstrcpynW(S.tr_endpoint_preview + cur, pct + 2, post_rem + 1);
+        } else {
+            lstrcpynW(S.tr_endpoint_preview, url.p, COUNTOF(S.tr_endpoint_preview));
+        }
+    }
+    str_free(&url);
+}
+
+static void tr_reload_list(int prefer_id, bool keep_draft)
+{
+    tr_preferences(&S.tr_default_id, S.tr_source, S.tr_target, false);
+    S.tr_list_count = 0;
+    S.tr_list_sel = 0;
+    TrService *tmp = mem_alloc(sizeof *tmp);
+    if (tmp) {
+        const int builtins[] = {0, TR_INDEX_ID, TR_OFFLINE_ID};
+        for (int b = 0; b < COUNTOF(builtins); b++) {
+            if (tr_load(builtins[b], tmp) && S.tr_list_count < COUNTOF(S.tr_items)) {
+                TrListItem *it = &S.tr_items[S.tr_list_count++];
+                it->id = tmp->id;
+                it->type = tmp->type;
+                lstrcpynW(it->name, tmp->name, COUNTOF(it->name));
+                tr_make_subtitle(tmp, it->subtitle, COUNTOF(it->subtitle));
+            }
+        }
+        for (int k = 1; k <= TR_SERVICES; k++) {
+            if (tr_load(k, tmp) && S.tr_list_count < COUNTOF(S.tr_items)) {
+                TrListItem *it = &S.tr_items[S.tr_list_count++];
+                it->id = tmp->id;
+                it->type = tmp->type;
+                lstrcpynW(it->name, tmp->name, COUNTOF(it->name));
+                tr_make_subtitle(tmp, it->subtitle, COUNTOF(it->subtitle));
+            }
+        }
+        mem_free(tmp);
+    }
+    if (keep_draft && S.tr_is_draft && S.tr_list_count < COUNTOF(S.tr_items)) {
+        TrListItem *it = &S.tr_items[S.tr_list_count];
+        it->id = -1;
+        it->type = S.tr_cur.type;
+        lstrcpynW(it->name,
+                  S.tr_cur.name[0] ? S.tr_cur.name : tr_provider_name(S.tr_cur.type),
+                  COUNTOF(it->name));
+        tr_make_subtitle(&S.tr_cur, it->subtitle, COUNTOF(it->subtitle));
+        S.tr_list_sel = S.tr_list_count++;
+    } else {
+        int found = -1;
+        for (int i = 0; i < S.tr_list_count; i++)
+            if (S.tr_items[i].id == prefer_id) {
+                found = i;
+                break;
+            }
+        S.tr_list_sel = found >= 0 ? found : 0;
+        if (S.tr_list_count > 0)
+            tr_load(S.tr_items[S.tr_list_sel].id, &S.tr_cur);
+        else
+            tr_defaults(&S.tr_cur, TR_GOOGLE);
+        S.tr_is_draft = false;
+        S.tr_clear_key = false;
+    }
+    tr_update_endpoint_preview(&S.tr_cur);
+    HWND page = S.page[PG_TRANSLATE];
+    if (page) {
+        HWND list = GetDlgItem(page, PREF_TR_LIST);
+        if (list)
+            InvalidateRect(list, NULL, FALSE);
+    }
+}
+
+static void tr_init_state(void)
+{
+    S.tr_list_hover = -1;
+    S.tr_list_hover_part = 0;
+    S.tr_is_draft = false;
+    S.tr_clear_key = false;
+    tr_preferences(&S.tr_default_id, S.tr_source, S.tr_target, false);
+    tr_reload_list(S.tr_default_id, false);
+    S.tr_adv_open = (S.tr_cur.type == TR_HTTP);
+    lstrcpynW(S.tr_status, (S.tr_cur.type == TR_CHAT || S.tr_cur.type == TR_HTTP) ? T(TR_TEST_HINT) : L"",
+              COUNTOF(S.tr_status));
+}
+
+static void tr_refresh_layout(HWND page)
+{
+    if (!page)
+        return;
+    SetDlgItemTextW(page, PREF_TR_STATUS, S.tr_status);
+    S.page_width[PG_TRANSLATE] = 0;
+    layout_pages();
+    InvalidateRect(page, NULL, TRUE);
+}
+
+static void tr_set_status(HWND page, const WCHAR *msg)
+{
+    lstrcpynW(S.tr_status, msg ? msg : L"", COUNTOF(S.tr_status));
+    if (page)
+        SetDlgItemTextW(page, PREF_TR_STATUS, S.tr_status);
+}
+
+static void tr_attach_tip_once(HWND page, int id, const WCHAR *text)
+{
+    HWND c = GetDlgItem(page, id);
+    if (c && !GetPropW(c, L"CapGo.tip.bound")) {
+        SetPropW(c, L"CapGo.tip.bound", (HANDLE)1);
+        add_pref_tip(page, id, text);
+    }
+}
+
+static void tr_fill_form(HWND page)
+{
+    if (!page)
+        return;
+    S.tr_loading = true;
+    HWND auth_cb = GetDlgItem(page, TR_AUTH);
+    if (auth_cb && SendMessageW(auth_cb, CB_GETCOUNT, 0, 0) == 0) {
+        const WCHAR *auth[] = {T(TR_NO_AUTH), L"Bearer", L"Header API Key"};
+        for (int i = 0; i < 3; i++)
+            SendMessageW(auth_cb, CB_ADDSTRING, 0, (LPARAM)auth[i]);
+    }
+    HWND src = GetDlgItem(page, PREF_TR_SRC), dst = GetDlgItem(page, PREF_TR_DST);
+    if (src && dst && SendMessageW(src, CB_GETCOUNT, 0, 0) == 0) {
+        for (int k = 0; k < TR_CODES; k++) {
+            const WCHAR *name = tr_code_name(k);
+            SendMessageW(src, CB_ADDSTRING, 0, (LPARAM)name);
+            if (k)
+                SendMessageW(dst, CB_ADDSTRING, 0, (LPARAM)name);
+        }
+        SendMessageW(src, CB_SETCURSEL, 0, 0);
+        SendMessageW(dst, CB_SETCURSEL, 0, 0);
+        for (int k = 0; k < TR_CODES; k++) {
+            if (arg_eq(tr_codes[k], S.tr_source))
+                SendMessageW(src, CB_SETCURSEL, k, 0);
+            if (k && arg_eq(tr_codes[k], S.tr_target))
+                SendMessageW(dst, CB_SETCURSEL, k - 1, 0);
+        }
+    }
+    if (S.tr_cur.type != TR_GOOGLE && S.tr_cur.type != TR_OFFLINE) {
+        SetDlgItemTextW(page, TR_NAME, S.tr_cur.name);
+        SetDlgItemTextW(page, TR_URL, S.tr_cur.url);
+        SetDlgItemTextW(page, TR_MODEL, S.tr_cur.type >= TR_AZURE ? S.tr_cur.account : S.tr_cur.model);
+        SetDlgItemTextW(page, TR_HEADER, S.tr_cur.header);
+        SetDlgItemTextW(page, TR_KEY, L"");
+        WCHAR num[16];
+        wsprintfW(num, L"%d", S.tr_cur.timeout);
+        SetDlgItemTextW(page, TR_TIMEOUT, num);
+        SetDlgItemTextW(page, TR_OPTIONS, S.tr_cur.options);
+        if (auth_cb)
+            SendMessageW(auth_cb, CB_SETCURSEL, S.tr_cur.auth, 0);
+        SetDlgItemTextW(page, PREF_TR_ENDPOINT, S.tr_endpoint_preview);
+        tr_apply_theme_edits();
+    }
+    HWND def_btn = GetDlgItem(page, TR_DEFAULT);
+    if (def_btn)
+        EnableWindow(def_btn, !S.tr_is_draft && S.tr_cur.id >= 0 && S.tr_cur.id != S.tr_default_id);
+    SetDlgItemTextW(page, PREF_TR_STATUS, S.tr_status);
+    tr_attach_tip_once(page, PREF_TR_URL_RO, S.tr_cur.url);
+    tr_attach_tip_once(page, PREF_TR_ENDPOINT, S.tr_endpoint_preview);
+    S.tr_loading = false;
+}
+
+static WCHAR *tr_alloc_ctrl_text(HWND h)
+{
+    int n = GetWindowTextLengthW(h);
+    WCHAR *buf = mem_alloc(((size_t)n + 1) * sizeof(WCHAR));
+    if (buf)
+        GetWindowTextW(h, buf, n + 1);
+    return buf;
+}
+
+static bool tr_read_form(HWND page, TrService *s)
+{
+    *s = S.tr_cur;
+    if (s->type == TR_GOOGLE || s->type == TR_OFFLINE || s->id == TR_INDEX_ID)
+        return true;
+    if (GetDlgItem(page, TR_NAME))
+        GetDlgItemTextW(page, TR_NAME, s->name, COUNTOF(s->name));
+    if (s->type < TR_AZURE && GetDlgItem(page, TR_URL))
+        GetDlgItemTextW(page, TR_URL, s->url, COUNTOF(s->url));
+    if (s->type >= TR_AZURE)
+        GetDlgItemTextW(page, TR_MODEL, s->account, COUNTOF(s->account));
+    else if (GetDlgItem(page, TR_MODEL))
+        GetDlgItemTextW(page, TR_MODEL, s->model, COUNTOF(s->model));
+    if (GetDlgItem(page, TR_HEADER))
+        GetDlgItemTextW(page, TR_HEADER, s->header, COUNTOF(s->header));
+    if (s->type < TR_AZURE && GetDlgItem(page, TR_OPTIONS))
+        GetDlgItemTextW(page, TR_OPTIONS, s->options, COUNTOF(s->options));
+    HWND auth_cb = GetDlgItem(page, TR_AUTH);
+    if (auth_cb && s->type < TR_AZURE) {
+        int a = (int)SendMessageW(auth_cb, CB_GETCURSEL, 0, 0);
+        if (a >= 0)
+            s->auth = a;
+    }
+    BOOL valid = TRUE;
+    if (GetDlgItem(page, TR_TIMEOUT))
+        s->timeout = (int)GetDlgItemInt(page, TR_TIMEOUT, &valid, FALSE);
+    if (!valid || !tr_validate(s)) {
+        tr_set_status(page, T(TR_CONFIG_ERROR));
+        tr_refresh_layout(page);
+        return false;
+    }
+    HWND key_ed = GetDlgItem(page, TR_KEY);
+    if ((s->auth != TR_AUTH_NONE || s->type >= TR_AZURE) && key_ed) {
+        WCHAR *key = tr_alloc_ctrl_text(key_ed);
+        if (!key)
+            return false;
+        bool ok = true;
+        if (*key)
+            ok = tr_set_secret(s, key);
+        else if (S.tr_clear_key)
+            ok = tr_set_secret(s, L"");
+        SecureZeroMemory(key, (size_t)(lstrlenW(key) + 1) * sizeof(WCHAR));
+        mem_free(key);
+        if (!ok) {
+            tr_set_status(page, T(TR_KEY_ERROR));
+            tr_refresh_layout(page);
+            return false;
+        }
+    }
+    return true;
+}
+
+typedef struct {
+    HWND target;
+    unsigned gen;
+    HANDLE cancel;
+    TrService service;
+    TrResult result;
+} TrTestJob;
+
+static DWORD WINAPI tr_test_worker(void *arg)
+{
+    TrTestJob *j = arg;
+    tr_run(&j->service, L"Hello, world!", L"en", L"zh-CN", j->cancel, &j->result);
+    if (!IsWindow(j->target) || !PostMessageW(j->target, WM_APP_TR_TEST_DONE, 0, (LPARAM)j)) {
+        str_free(&j->result.text);
+        CloseHandle(j->cancel);
+        mem_free(j);
+    }
+    return 0;
+}
+
+static void tr_test_start(HWND page)
+{
+    if (S.tr_testing) {
+        tr_test_cancel_now();
+        tr_set_status(page, T(TR_CANCELLED));
+        SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
+        tr_refresh_layout(page);
+        return;
+    }
+    TrTestJob *j = mem_alloc(sizeof *j);
+    if (!j)
+        return;
+    if (!tr_read_form(page, &j->service)) {
+        mem_free(j);
+        return;
+    }
+    j->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE dup = NULL;
+    if (!j->cancel || !DuplicateHandle(GetCurrentProcess(), j->cancel, GetCurrentProcess(), &dup, 0, FALSE,
+                                       DUPLICATE_SAME_ACCESS)) {
+        if (j->cancel)
+            CloseHandle(j->cancel);
+        mem_free(j);
+        return;
+    }
+    j->target = S.dlg;
+    j->gen = ++S.tr_test_gen;
+    HANDLE t = CreateThread(NULL, 0, tr_test_worker, j, 0, NULL);
+    if (!t) {
+        CloseHandle(dup);
+        CloseHandle(j->cancel);
+        mem_free(j);
+        tr_set_status(page, T(TR_NETWORK));
+        tr_refresh_layout(page);
+        return;
+    }
+    CloseHandle(t);
+    S.tr_test_cancel = dup;
+    S.tr_testing = true;
+    tr_set_status(page, T(TR_WORKING));
+    SetDlgItemTextW(page, TR_TEST, T(TR_CANCEL));
+    tr_refresh_layout(page);
+}
+
+static void tr_test_done(void *job_ptr)
+{
+    TrTestJob *j = job_ptr;
+    if (j->gen == S.tr_test_gen) {
+        if (S.tr_test_cancel) {
+            CloseHandle(S.tr_test_cancel);
+            S.tr_test_cancel = NULL;
+        }
+        S.tr_testing = false;
+        Str status = {0};
+        if (j->result.code == TR_OK || j->result.code == TR_LAYOUT) {
+            str_add(&status, j->result.code == TR_LAYOUT ? T(TR_PIC_LAYOUT) : T(TR_SUCCESS));
+            str_add(&status, L" \x00B7 ");
+            str_add_ms(&status, j->result.ms);
+            str_add(&status, L" ms");
+            if (j->result.text.p && j->result.text.n) {
+                str_add(&status, L"\r\n");
+                str_addn(&status, j->result.text.p, MINI(120, j->result.text.n));
+            }
+        } else {
+            str_add(&status, tr_error(j->result.code));
+            if (j->result.status)
+                str_addf(&status, L" (HTTP %u)", j->result.status);
+            else if (j->result.error)
+                str_addf(&status, L" (%u)", j->result.error);
+        }
+        HWND page = S.page[PG_TRANSLATE];
+        tr_set_status(page, status.p ? status.p : L"");
+        if (page)
+            SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
+        tr_refresh_layout(page);
+        str_free(&status);
+    }
+    str_free(&j->result.text);
+    CloseHandle(j->cancel);
+    mem_free(j);
+}
+
+static void tr_make_default(HWND page, int id)
+{
+    if (id < 0)
+        return;
+    WCHAR src[32], dst[32];
+    int chosen = 0;
+    tr_preferences(&chosen, src, dst, false);
+    chosen = id;
+    if (tr_preferences(&chosen, src, dst, true)) {
+        S.tr_default_id = id;
+        tr_set_status(page, T(P_SAVED));
+    } else {
+        tr_set_status(page, T(SETTINGS_SAVE_FAILED));
+    }
+    if (page) {
+        HWND list = GetDlgItem(page, PREF_TR_LIST);
+        if (list)
+            InvalidateRect(list, NULL, FALSE);
+        HWND def_btn = GetDlgItem(page, TR_DEFAULT);
+        if (def_btn)
+            EnableWindow(def_btn, !S.tr_is_draft && S.tr_cur.id >= 0 && S.tr_cur.id != S.tr_default_id);
+        tr_refresh_layout(page);
+    }
+}
+
+static void tr_select_row(HWND page, int row)
+{
+    if (row < 0 || row >= S.tr_list_count || row == S.tr_list_sel)
+        return;
+    int id = S.tr_items[row].id;
+    if (id < 0)
+        return;
+    tr_test_cancel_now();
+    S.tr_is_draft = false;
+    S.tr_clear_key = false;
+    tr_reload_list(id, false);
+    S.tr_adv_open = (S.tr_cur.type == TR_HTTP);
+    tr_set_status(page, (S.tr_cur.type == TR_CHAT || S.tr_cur.type == TR_HTTP) ? T(TR_TEST_HINT) : L"");
+    tr_refresh_layout(page);
+    tr_fill_form(page);
+}
+
+static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
+{
+    if (S.tr_loading)
+        return true;
+    if (code == EN_CHANGE && (id == TR_NAME || id == TR_URL || id == TR_MODEL || id == TR_HEADER ||
+                              id == TR_KEY || id == TR_TIMEOUT || id == TR_OPTIONS)) {
+        if (S.tr_testing) {
+            tr_test_cancel_now();
+            SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
+            tr_set_status(page, T(TR_TEST_HINT));
+            tr_refresh_layout(page);
+        }
+        if (id == TR_NAME) {
+            GetDlgItemTextW(page, TR_NAME, S.tr_cur.name, COUNTOF(S.tr_cur.name));
+            if (S.tr_list_sel >= 0 && S.tr_list_sel < S.tr_list_count) {
+                lstrcpynW(S.tr_items[S.tr_list_sel].name,
+                          S.tr_cur.name[0] ? S.tr_cur.name
+                                           : tr_provider_name(S.tr_cur.type),
+                          COUNTOF(S.tr_items[S.tr_list_sel].name));
+                InvalidateRect(GetDlgItem(page, PREF_TR_LIST), NULL, FALSE);
+            }
+        } else if (id == TR_URL) {
+            bool had_ep = S.tr_endpoint_preview[0] != 0;
+            GetDlgItemTextW(page, TR_URL, S.tr_cur.url, COUNTOF(S.tr_cur.url));
+            tr_update_endpoint_preview(&S.tr_cur);
+            bool has_ep = S.tr_endpoint_preview[0] != 0;
+            if (had_ep != has_ep) {
+                tr_refresh_layout(page);
+                tr_attach_tip_once(page, PREF_TR_ENDPOINT, S.tr_endpoint_preview);
+            } else {
+                SetDlgItemTextW(page, PREF_TR_ENDPOINT, S.tr_endpoint_preview);
+            }
+        } else if (id == TR_MODEL) {
+            if (S.tr_cur.type >= TR_AZURE)
+                GetDlgItemTextW(page, TR_MODEL, S.tr_cur.account, COUNTOF(S.tr_cur.account));
+            else
+                GetDlgItemTextW(page, TR_MODEL, S.tr_cur.model, COUNTOF(S.tr_cur.model));
+            if (S.tr_list_sel >= 0 && S.tr_list_sel < S.tr_list_count) {
+                tr_make_subtitle(&S.tr_cur, S.tr_items[S.tr_list_sel].subtitle,
+                                 COUNTOF(S.tr_items[S.tr_list_sel].subtitle));
+                InvalidateRect(GetDlgItem(page, PREF_TR_LIST), NULL, FALSE);
+            }
+        } else if (id == TR_HEADER) {
+            GetDlgItemTextW(page, TR_HEADER, S.tr_cur.header, COUNTOF(S.tr_cur.header));
+        } else if (id == TR_TIMEOUT) {
+            BOOL ok = FALSE;
+            int v = (int)GetDlgItemInt(page, TR_TIMEOUT, &ok, FALSE);
+            if (ok)
+                S.tr_cur.timeout = v;
+        } else if (id == TR_OPTIONS) {
+            GetDlgItemTextW(page, TR_OPTIONS, S.tr_cur.options, COUNTOF(S.tr_cur.options));
+            if (S.tr_cur.type == TR_CHAT) {
+                tr_update_endpoint_preview(&S.tr_cur);
+                SetDlgItemTextW(page, PREF_TR_ENDPOINT, S.tr_endpoint_preview);
+            }
+        }
+        return true;
+    }
+    if (code == CBN_SELCHANGE && id == TR_AUTH) {
+        int auth = (int)SendMessageW(ctl, CB_GETCURSEL, 0, 0);
+        if (auth >= 0 && auth != S.tr_cur.auth) {
+            tr_test_cancel_now();
+            S.tr_cur.auth = auth;
+            bool had_hdr = GetDlgItem(page, TR_HEADER) != NULL;
+            bool had_key = GetDlgItem(page, TR_KEY) != NULL;
+            tr_refresh_layout(page);
+            S.tr_loading = true;
+            if (!had_hdr && GetDlgItem(page, TR_HEADER))
+                SetDlgItemTextW(page, TR_HEADER, S.tr_cur.header);
+            if (!had_key && GetDlgItem(page, TR_KEY))
+                SetDlgItemTextW(page, TR_KEY, L"");
+            S.tr_loading = false;
+        }
+        return true;
+    }
+    if (code == CBN_SELCHANGE && (id == PREF_TR_SRC || id == PREF_TR_DST)) {
+        int src = (int)SendDlgItemMessageW(page, PREF_TR_SRC, CB_GETCURSEL, 0, 0);
+        int dst = (int)SendDlgItemMessageW(page, PREF_TR_DST, CB_GETCURSEL, 0, 0) + 1;
+        if (src >= 0 && src < TR_CODES && dst >= 1 && dst < TR_CODES) {
+            int chosen = 0;
+            WCHAR old_s[32], old_d[32];
+            tr_preferences(&chosen, old_s, old_d, false);
+            lstrcpynW(S.tr_source, tr_codes[src], COUNTOF(S.tr_source));
+            lstrcpynW(S.tr_target, tr_codes[dst], COUNTOF(S.tr_target));
+            if (!tr_preferences(&chosen, S.tr_source, S.tr_target, true)) {
+                tr_set_status(page, T(SETTINGS_SAVE_FAILED));
+                tr_refresh_layout(page);
+            }
+        }
+        return true;
+    }
+    if (code != BN_CLICKED)
+        return false;
+    switch (id) {
+    case PREF_TR_ADD_CHAT:
+    case PREF_TR_ADD_HTTP: {
+        int type = TR_CHAT;
+        if (id == PREF_TR_ADD_HTTP) {
+            HMENU menu = CreatePopupMenu();
+            if (!menu) return true;
+            const int types[] = {TR_HTTP, TR_AZURE, TR_YOUDAO, TR_BAIDU};
+            for (int i = 0; i < COUNTOF(types); ++i)
+                AppendMenuW(menu, MF_STRING, types[i], tr_provider_name(types[i]));
+            RECT rc;
+            GetWindowRect(GetDlgItem(page, id), &rc);
+            type = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rc.left, rc.bottom, 0, page, NULL);
+            DestroyMenu(menu);
+            if (!type) return true;
+        }
+        tr_test_cancel_now();
+        tr_defaults(&S.tr_cur, type);
+        S.tr_is_draft = true;
+        S.tr_clear_key = false;
+        S.tr_adv_open = (S.tr_cur.type == TR_HTTP);
+        tr_update_endpoint_preview(&S.tr_cur);
+        tr_set_status(page, T(TR_TEST_HINT));
+        tr_reload_list(-1, true);
+        tr_refresh_layout(page);
+        tr_fill_form(page);
+        SetFocus(GetDlgItem(page, TR_NAME));
+        return true;
+    }
+    case TR_DUPLICATE: {
+        TrService *dup = mem_alloc(sizeof *dup);
+        if (!dup)
+            return true;
+        if (tr_read_form(page, dup)) {
+            tr_test_cancel_now();
+            S.tr_cur = *dup;
+            S.tr_cur.id = -1;
+            S.tr_cur.secret[0] = 0;
+            S.tr_is_draft = true;
+            S.tr_clear_key = false;
+            S.tr_adv_open = (S.tr_cur.type == TR_HTTP);
+            tr_update_endpoint_preview(&S.tr_cur);
+            tr_set_status(page, T(TR_TEST_HINT));
+            tr_reload_list(-1, true);
+            tr_refresh_layout(page);
+            tr_fill_form(page);
+            SetFocus(GetDlgItem(page, TR_NAME));
+        }
+        mem_free(dup);
+        return true;
+    }
+    case TR_SAVE: {
+        TrService *s = mem_alloc(sizeof *s);
+        if (!s)
+            return true;
+        if (tr_read_form(page, s)) {
+            if (tr_save(s)) {
+                tr_test_cancel_now();
+                S.tr_cur = *s;
+                S.tr_is_draft = false;
+                S.tr_clear_key = false;
+                tr_update_endpoint_preview(&S.tr_cur);
+                tr_set_status(page, T(P_SAVED));
+                tr_reload_list(s->id, false);
+                tr_refresh_layout(page);
+                tr_fill_form(page);
+            } else {
+                tr_set_status(page, T(SETTINGS_SAVE_FAILED));
+                tr_refresh_layout(page);
+            }
+        }
+        mem_free(s);
+        return true;
+    }
+    case TR_DELETE:
+        if (!S.tr_is_draft && S.tr_cur.id > 0) {
+            if (pref_alert(T(TR_DELETE_CONFIRM), true) != IDOK)
+                return true;
+            if (tr_delete(S.tr_cur.id)) {
+                tr_test_cancel_now();
+                S.tr_is_draft = false;
+                S.tr_clear_key = false;
+                tr_reload_list(0, false);
+                S.tr_adv_open = (S.tr_cur.type == TR_HTTP);
+                tr_set_status(page, (S.tr_cur.type == TR_CHAT || S.tr_cur.type == TR_HTTP) ? T(TR_TEST_HINT) : L"");
+                tr_refresh_layout(page);
+                tr_fill_form(page);
+            } else {
+                tr_set_status(page, T(SETTINGS_SAVE_FAILED));
+                tr_refresh_layout(page);
+            }
+        }
+        return true;
+    case TR_DEFAULT:
+        if (!S.tr_is_draft && S.tr_cur.id >= 0)
+            tr_make_default(page, S.tr_cur.id);
+        return true;
+    case TR_TEST:
+        tr_test_start(page);
+        return true;
+    case TR_CLEAR_KEY:
+        S.tr_clear_key = !S.tr_clear_key;
+        tr_refresh_layout(page);
+        return true;
+    case PREF_TR_ADV_TOGGLE: {
+        S.tr_adv_open = !S.tr_adv_open;
+        bool had_opt = GetDlgItem(page, TR_OPTIONS) != NULL;
+        bool had_mdl = GetDlgItem(page, TR_MODEL) != NULL;
+        tr_refresh_layout(page);
+        S.tr_loading = true;
+        if (!had_opt && GetDlgItem(page, TR_OPTIONS)) {
+            SetDlgItemTextW(page, TR_OPTIONS, S.tr_cur.options);
+            tr_apply_theme_edits();
+        }
+        if (!had_mdl && GetDlgItem(page, TR_MODEL))
+            SetDlgItemTextW(page, TR_MODEL, S.tr_cur.type >= TR_AZURE ? S.tr_cur.account : S.tr_cur.model);
+        S.tr_loading = false;
+        return true;
+    }
+    case PREF_TR_KEYS:
+        select_page(PG_HOTKEYS);
+        SetFocus(GetDlgItem(S.page[PG_HOTKEYS], IDC_HK_FIELD1 + HK_TRANSLATE - 1));
+        return true;
+    }
+    return false;
+}
+
+static int trlist_row_height(HWND h) { return MAXI(1, dip(h, 50)); }
+
+static RECT trlist_def_rect(HWND h, RECT row)
+{
+    int w = dip(h, 64), bh = dip(h, 24);
+    HDC dc = GetDC(h);
+    if (dc) {
+        HGDIOBJ old = SelectObject(dc, style.small_sel ? style.small_sel : style.body);
+        SIZE sz = {0};
+        const WCHAR *t = T(TR_DEFAULT);
+        if (t && GetTextExtentPoint32W(dc, t, lstrlenW(t), &sz))
+            w = MAXI(dip(h, 54), sz.cx + dip(h, 16));
+        SelectObject(dc, old);
+        ReleaseDC(h, dc);
+    }
+    w = MINI(w, MAXI(dip(h, 40), (row.right - row.left) / 3));
+    int right = row.right - dip(h, 10);
+    int top = row.top + (row.bottom - row.top - bh) / 2;
+    return (RECT){right - w, top, right, top + bh};
+}
+
+static void draw_tr_list(HWND h, HDC dc)
+{
+    RECT rc;
+    GetClientRect(h, &rc);
+    SetDCBrushColor(dc, style.card);
+    FillRect(dc, &rc, GetStockObject(DC_BRUSH));
+    int rh = trlist_row_height(h);
+    bool show_key = show_focus(h);
+    HGDIOBJ old = SelectObject(dc, style.body);
+    SetBkMode(dc, TRANSPARENT);
+    for (int i = 0; i < S.tr_list_count; i++) {
+        const TrListItem *it = &S.tr_items[i];
+        RECT row = {0, i * rh, rc.right, (i + 1) * rh};
+        bool sel = i == S.tr_list_sel;
+        bool hot = !sel && i == S.tr_list_hover;
+        bool is_def = it->id >= 0 && it->id == S.tr_default_id;
+        bool is_draft = it->id < 0;
+        bool skip_div = sel || hot || (i > 0 && (i - 1 == S.tr_list_sel || i - 1 == S.tr_list_hover));
+        if (i > 0 && !skip_div) {
+            SetDCBrushColor(dc, style.line);
+            FillRect(dc, &(RECT){dip(h, 6), row.top, rc.right - dip(h, 6), row.top + 1}, GetStockObject(DC_BRUSH));
+        }
+        COLORREF row_bg = style.card;
+        if (sel) {
+            row_bg = style.high ? style.selected : tone(style.card, style.accent, style.dark ? 42 : 20);
+            px_round((float)row.left, (float)(row.top + dip(h, 2)), (float)row.right, (float)(row.bottom - dip(h, 2)),
+                     (float)dip(h, 7), row_bg);
+            float iw = (float)MAXI(3, dip(h, 3));
+            float ih = (float)dip(h, 20);
+            float ix = (float)dip(h, 2), iy = (row.top + row.bottom - ih) * 0.5f;
+            px_round(ix, iy, ix + iw, iy + ih, iw * 0.5f, style.high ? style.on_accent : style.sel_accent);
+        } else if (hot) {
+            row_bg = tone(style.card, style.ink, style.dark ? 12 : 7);
+            px_round((float)row.left, (float)(row.top + dip(h, 2)), (float)row.right, (float)(row.bottom - dip(h, 2)),
+                     (float)dip(h, 7), row_bg);
+        }
+        int well = dip(h, 28), wx = row.left + dip(h, 12), wy = row.top + (row.bottom - row.top - well) / 2;
+        COLORREF wbg = style.high ? row_bg : tone(row_bg, sel ? style.accent : style.ink, style.dark ? (sel ? 36 : 16) : (sel ? 22 : 7));
+        px_round((float)wx, (float)wy, (float)(wx + well), (float)(wy + well), (float)dip(h, 7), wbg);
+        int isz = dip(h, 16), ix = wx + (well - isz) / 2;
+        int icon = it->type == TR_GOOGLE ? IC_TRANSLATE : it->type == TR_OFFLINE ? IC_SAVE
+                 : it->type == TR_CHAT   ? IC_AGENT     : IC_SLIDERS;
+        pref_icon((RECT){ix, row.top, ix + isz, row.bottom}, icon,
+                  sel ? (style.high ? style.on_accent : style.sel_accent) : style.ink);
+
+        int text_right = row.right - dip(h, 10);
+        if (is_def || is_draft) {
+            const WCHAR *btxt = is_def ? T(TR_DEFAULT_BADGE) : T(TR_UNSAVED_BADGE);
+            HFONT bf = style.small_sel ? style.small_sel : style.body;
+            SelectObject(dc, bf);
+            SIZE bsz = {0};
+            GetTextExtentPoint32W(dc, btxt, lstrlenW(btxt), &bsz);
+            int bw = bsz.cx + dip(h, 14), bh = dip(h, 22);
+            RECT br = {row.right - dip(h, 10) - bw, row.top + (row.bottom - row.top - bh) / 2,
+                       row.right - dip(h, 10), row.top + (row.bottom - row.top + bh) / 2};
+            COLORREF bbg = is_def ? (style.high ? style.ink : tone(row_bg, style.accent, style.dark ? 55 : 24))
+                                  : tone(row_bg, style.ink, style.dark ? 28 : 12);
+            px_round((float)br.left, (float)br.top, (float)br.right, (float)br.bottom, (float)dip(h, 6), bbg);
+            SetTextColor(dc, is_def ? (style.high ? style.paper : style.sel_accent) : style.muted);
+            DrawTextW(dc, btxt, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text_right = br.left - dip(h, 10);
+        } else if (i == S.tr_list_hover) {
+            RECT dr = trlist_def_rect(h, row);
+            bool bhot = S.tr_list_hover_part == 1;
+            COLORREF bbg = bhot ? tone(row_bg, style.accent, style.dark ? 48 : 22) : style.card;
+            px_round((float)dr.left, (float)dr.top, (float)dr.right, (float)dr.bottom, (float)dip(h, 6), bbg);
+            px_shape((float)dr.left, (float)dr.top, (float)dr.right, (float)dr.bottom, (float)dip(h, 6), 1.f,
+                     bhot ? style.sel_accent : style.line);
+            SelectObject(dc, style.small_sel ? style.small_sel : style.body);
+            SetTextColor(dc, bhot ? style.sel_accent : style.ink);
+            DrawTextW(dc, T(TR_DEFAULT), -1, &dr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text_right = dr.left - dip(h, 10);
+        }
+
+        int tx0 = wx + well + dip(h, 12);
+        if (text_right > tx0) {
+            int mid = (row.top + row.bottom) / 2;
+            RECT tr = {tx0, row.top + dip(h, 7), text_right, mid + dip(h, 1)};
+            RECT sr = {tx0, mid - dip(h, 1), text_right, row.bottom - dip(h, 6)};
+            SelectObject(dc, sel ? (style.nav_sel ? style.nav_sel : style.body) : style.body);
+            SetTextColor(dc, sel && style.high ? style.on_accent : style.ink);
+            DrawTextW(dc, it->name, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(dc, style.small ? style.small : style.body);
+            SetTextColor(dc, sel && style.high ? style.on_accent : style.muted);
+            DrawTextW(dc, it->subtitle, -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+        if (show_key && sel)
+            focus_ring(h, dc, (RECT){row.left + 1, row.top + 1, row.right - 1, row.bottom - 1}, dip(h, 7),
+                       style.high ? style.ink : style.accent);
+    }
+    SelectObject(dc, old);
+}
+
+static void reveal_tr_row(HWND h, int row)
+{
+    if (!S.viewport || S.active_page < 0 || !IsChild(S.page[S.active_page], h))
+        return;
+    RECT view;
+    if (!GetClientRect(S.viewport, &view))
+        return;
+    int rh = trlist_row_height(h);
+    RECT r = {0, row * rh, 1, (row + 1) * rh};
+    MapWindowPoints(h, S.viewport, (POINT *)&r, 2);
+    SCROLLINFO info;
+    if (scroll_info(SB_VERT, &info)) {
+        int delta = r.top < 0 ? r.top : MAXI(0, r.bottom - view.bottom);
+        if (delta)
+            scroll_to(SB_VERT, &info, info.nPos + delta);
+    }
+}
+
+static LRESULT CALLBACK trlist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    int rh = trlist_row_height(h);
+    track_key_focus(m, wp);
+    switch (m) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+    case WM_PRINTCLIENT: {
+        PAINTSTRUCT ps;
+        HDC dc = m == WM_PAINT ? BeginPaint(h, &ps) : (HDC)wp;
+        paint_control(h, dc, draw_tr_list);
+        if (m == WM_PAINT)
+            EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT && (HWND)wp == h) {
+            SetCursor(LoadCursorW(NULL, IDC_HAND));
+            return TRUE;
+        }
+        break;
+    case WM_SETFOCUS:
+        if (style.key_focus)
+            reveal_tr_row(h, S.tr_list_sel);
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case WM_KILLFOCUS:
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS;
+    case WM_MOUSEMOVE: {
+        RECT rc;
+        GetClientRect(h, &rc);
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        int at = (p.y >= 0 && p.y < S.tr_list_count * rh) ? p.y / rh : -1;
+        int part = 0;
+        if (at >= 0) {
+            const TrListItem *it = &S.tr_items[at];
+            if (it->id >= 0 && it->id != S.tr_default_id) {
+                RECT dr = trlist_def_rect(h, (RECT){0, at * rh, rc.right, (at + 1) * rh});
+                if (PtInRect(&dr, p))
+                    part = 1;
+            }
+        }
+        if (at != S.tr_list_hover || part != S.tr_list_hover_part) {
+            S.tr_list_hover = at;
+            S.tr_list_hover_part = part;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
+        TrackMouseEvent(&t);
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        if (S.tr_list_hover != -1 || S.tr_list_hover_part != 0) {
+            S.tr_list_hover = -1;
+            S.tr_list_hover_part = 0;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONDOWN: {
+        if (style.key_focus) {
+            HWND prev = GetFocus();
+            style.key_focus = false;
+            if (prev && prev != h)
+                InvalidateRect(prev, NULL, FALSE);
+        }
+        if (!(SendMessageW(S.dlg, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+            SendMessageW(S.dlg, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
+        SetFocus(h);
+        RECT rc;
+        GetClientRect(h, &rc);
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        int at = (p.y >= 0 && p.y < S.tr_list_count * rh) ? p.y / rh : -1;
+        int part = 0;
+        if (at >= 0) {
+            const TrListItem *it = &S.tr_items[at];
+            if (it->id >= 0 && it->id != S.tr_default_id) {
+                RECT dr = trlist_def_rect(h, (RECT){0, at * rh, rc.right, (at + 1) * rh});
+                if (PtInRect(&dr, p))
+                    part = 1;
+            }
+        }
+        SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)((at + 1) | (part << 16)));
+        SetCapture(h);
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        LPARAM saved = (LPARAM)GetWindowLongPtrW(h, GWLP_USERDATA);
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        if (GetCapture() == h)
+            ReleaseCapture();
+        int down_at = (int)(saved & 0xFFFF) - 1;
+        int down_part = (int)(saved >> 16);
+        RECT rc;
+        GetClientRect(h, &rc);
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        int up_at = (p.y >= 0 && p.y < S.tr_list_count * rh) ? p.y / rh : -1;
+        int up_part = 0;
+        if (up_at >= 0) {
+            const TrListItem *it = &S.tr_items[up_at];
+            if (it->id >= 0 && it->id != S.tr_default_id) {
+                RECT dr = trlist_def_rect(h, (RECT){0, up_at * rh, rc.right, (up_at + 1) * rh});
+                if (PtInRect(&dr, p))
+                    up_part = 1;
+            }
+        }
+        if (down_at >= 0 && down_at == up_at && down_part == up_part) {
+            if (up_part == 1)
+                tr_make_default(GetParent(h), S.tr_items[up_at].id);
+            else
+                tr_select_row(GetParent(h), up_at);
+        }
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_UP || wp == VK_DOWN) {
+            int next = CLAMPI(S.tr_list_sel + (wp == VK_UP ? -1 : 1), 0, MAXI(0, S.tr_list_count - 1));
+            style.key_focus = true;
+            SendMessageW(S.dlg, WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
+            tr_select_row(GetParent(h), next);
+            reveal_tr_row(h, S.tr_list_sel);
+            return 0;
+        }
+        break;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
 #include "preferences_pages.inc"
 
 static void populate_page(int i);
@@ -3258,11 +4582,13 @@ static void layout_pages(void)
         return;
     RECT r;
     GetClientRect(S.dlg, &r);
-    int w = r.right, ht = r.bottom, nav = rail_width(S.dlg, w);
-    int row = MINI(dip(S.dlg, 36), MAXI(1, (ht - dip(S.dlg, 20)) / PG_COUNT));
-    for (int i = 0; i < PG_COUNT; i++)
-        SetWindowPos(S.nav[i], NULL, dip(S.dlg, 10), dip(S.dlg, 10) + i * row, nav - dip(S.dlg, 20), row,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+    int w = r.right, ht = r.bottom, nav = S.tr_modal ? 0 : rail_width(S.dlg, w);
+    if (!S.tr_modal) {
+        int row = MINI(dip(S.dlg, 36), MAXI(1, (ht - dip(S.dlg, 20)) / PG_COUNT));
+        for (int i = 0; i < PG_COUNT; i++)
+            SetWindowPos(S.nav[i], NULL, dip(S.dlg, 10), dip(S.dlg, 10) + i * row, nav - dip(S.dlg, 20), row,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     int body = MAXI(1, w - nav);
     int gutter = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(S.dlg));
     SetWindowPos(S.viewport, NULL, nav, 0, MAXI(1, body - gutter), ht, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -3290,12 +4616,15 @@ static void layout_pages(void)
 static bool ensure_page(int i)
 {
     if (!S.page[i]) {
+        if (i == PG_TRANSLATE)
+            tr_init_state();
         S.page[i] = lang_dialog_create(S.inst, IDD_PAGE_GENERAL, S.viewport, page_proc);
         if (!S.page[i])
             return false;
         RECT view;
         GetClientRect(S.dlg, &view);
-        int width = view.right - rail_width(S.dlg, view.right) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(S.dlg));
+        int width = view.right - (S.tr_modal ? 0 : rail_width(S.dlg, view.right)) -
+                    GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(S.dlg));
         S.page_width[i] = MAXI(1, width);
         S.page_height[i] = compose_page(i, S.page_width[i], true);
         populate_page(i);
@@ -3310,7 +4639,7 @@ static void select_page(int i)
         return;
     int old = S.active_page;
     hide_tip();
-    if (old >= 0)
+    if (old >= 0 && S.nav[old])
         InvalidateRect(S.nav[old], NULL, FALSE);
     S.active_page = i;
     S.scroll[SB_VERT] = 0;
@@ -3340,7 +4669,7 @@ static void select_page(int i)
      * or receive accessibility hit tests while another page is in front. */
     if (old >= 0) {
         HWND prior = S.page[old];
-        if (IsChild(prior, GetFocus()))
+        if (IsChild(prior, GetFocus()) && S.nav[i])
             SetFocus(S.nav[i]);
         SetWindowPos(prior, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE |
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOSENDCHANGING);
@@ -3354,7 +4683,8 @@ static void select_page(int i)
     GetClientRect(S.viewport, &visible);
     OffsetRect(&visible, S.scroll[SB_HORZ], S.scroll[SB_VERT]);
     RedrawWindow(next, &visible, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_NOFRAME);
-    InvalidateRect(S.nav[i], NULL, FALSE);
+    if (S.nav[i])
+        InvalidateRect(S.nav[i], NULL, FALSE);
 }
 static void fit_settings(HWND window)
 {
@@ -3454,19 +4784,25 @@ static void populate_page(int i)
         CheckDlgButton(p, IDC_HK_FULLSCREEN, S.cfg.block_fullscreen);
         SetDlgItemTextW(p, PREF_APPS_EDIT, S.cfg.block_apps);
         break;
-    case PG_UPDATE:
-        CheckDlgButton(p, IDC_U_AUTO, S.cfg.auto_update && !S.portable);
-        EnableWindow(GetDlgItem(p, IDC_U_AUTO), !S.portable);
-        EnableWindow(GetDlgItem(p, IDC_U_CHECK), !S.portable);
-        ShowWindow(GetDlgItem(p, IDC_U_INSTALL), SW_HIDE);
+    case PG_TRANSLATE:
+        tr_fill_form(p);
         break;
     case PG_OCR:
         SendDlgItemMessageW(p, IDC_O_BAR, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
         ocr_show();
         break;
+    case PG_AGENT:
+        CheckDlgButton(p, IDC_CLI_CAPTURE, S.cfg.cli_capture);
+        agent_refresh_ui(p, false);
+        add_pref_tip(p, PREF_AGENT_PATH, S.agent_cli_path);
+        break;
     case PG_ABOUT:
         SetDlgItemTextW(p, IDC_VERSION,
                         S.portable ? L"CapGo " CAPGO_VERSION L" portable" : L"CapGo " CAPGO_VERSION);
+        CheckDlgButton(p, IDC_U_AUTO, S.cfg.auto_update && !S.portable);
+        EnableWindow(GetDlgItem(p, IDC_U_AUTO), !S.portable);
+        EnableWindow(GetDlgItem(p, IDC_U_CHECK), !S.portable);
+        ShowWindow(GetDlgItem(p, IDC_U_INSTALL), SW_HIDE);
         break;
     }
 }
@@ -3479,6 +4815,28 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         S.active_page = -1;
         pref_palette();
         pref_fonts(h);
+        if (S.tr_modal) {
+            HWND ownd = GetWindow(h, GW_OWNER);
+            MONITORINFO mi = {sizeof mi};
+            HMONITOR mon = MonitorFromWindow(ownd ? ownd : h, MONITOR_DEFAULTTONEAREST);
+            UINT dpi = GetDpiForWindow(h);
+            int mw = MulDiv(660, dpi, 96), mh = MulDiv(680, dpi, 96);
+            if (GetMonitorInfoW(mon, &mi)) {
+                mw = MINI(mw, mi.rcWork.right - mi.rcWork.left);
+                mh = MINI(mh, mi.rcWork.bottom - mi.rcWork.top);
+            }
+            RECT ow;
+            int x = mi.rcWork.left, y = mi.rcWork.top;
+            if (GetWindowRect(ownd ? ownd : h, &ow)) {
+                x = (ow.left + ow.right - mw) / 2;
+                y = (ow.top + ow.bottom - mh) / 2;
+            }
+            if (mi.cbSize == sizeof mi) {
+                x = CLAMPI(x, mi.rcWork.left, mi.rcWork.right - mw);
+                y = CLAMPI(y, mi.rcWork.top, mi.rcWork.bottom - mh);
+            }
+            SetWindowPos(h, NULL, x, y, mw, mh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         RECT rect;
         GetWindowRect(h, &rect);
         S.natural_window = (SIZE){rect.right - rect.left, rect.bottom - rect.top};
@@ -3490,20 +4848,26 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             CreateWindowW(L"ScrollBar", NULL, WS_CHILD | WS_VISIBLE | SBS_VERT, 0, 0, 0, 0, h, NULL, S.inst, NULL);
         if (S.subclass)
             S.subclass(S.scroll_bar, scrollbar_style, 2, 0);
-        SetPropW(h, SETTINGS_MARK, (HANDLE)1);
-        SetWindowTextW(h, T(SETTINGS_TITLE));
+        if (!S.tr_modal)
+            SetPropW(h, SETTINGS_MARK, (HANDLE)1);
+        SetWindowTextW(h, S.tr_modal ? T(TR_SERVICES_LABEL) : T(SETTINGS_TITLE));
         SendMessageW(h, WM_SETICON, ICON_SMALL, (LPARAM)LoadIconW(S.inst, MAKEINTRESOURCEW(IDI_APP)));
         S.custom = *S.cfg.rec_dir != 0;
         config_path(S.ini_path, COUNTOF(S.ini_path));
-        for (int i = 0; i < PG_COUNT; i++) {
-            HWND b = CreateWindowW(L"Button", g_tr[kTabLabels[i]], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                   0, 0, 0, 0, h, (HMENU)(INT_PTR)(PREF_NAV + i), S.inst, NULL);
-            S.nav[i] = b;
-            if (S.subclass)
-                S.subclass(b, pref_button_proc, 2, 0);
+        if (!S.tr_modal) {
+            for (int i = 0; i < PG_COUNT; i++) {
+                HWND b = CreateWindowW(L"Button", g_tr[kTabLabels[i]], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                       0, 0, 0, 0, h, (HMENU)(INT_PTR)(PREF_NAV + i), S.inst, NULL);
+                S.nav[i] = b;
+                if (S.subclass)
+                    S.subclass(b, pref_button_proc, 2, 0);
+            }
         }
         select_page(S.start_page);
-        SetFocus(S.nav[S.start_page]);
+        if (S.tr_modal)
+            SetFocus(GetDlgItem(S.page[PG_TRANSLATE], PREF_TR_LIST));
+        else
+            SetFocus(S.nav[S.start_page]);
         style.key_focus = false;
         SendMessageW(h, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
         if (S.reopen) {
@@ -3511,12 +4875,15 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SetWindowPos(h, NULL, S.at.x, S.at.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
             fit_settings(h);
         }
-        SetTimer(h, PREF_PREPARE_TIMER, 100, NULL);
-        if (S.start_page == PG_UPDATE)
-            upd_check();
-        if (S.start_page == PG_OCR && S.ocr_auto)
-            ocr_install(false);
+        if (!S.tr_modal) {
+            SetTimer(h, PREF_PREPARE_TIMER, 100, NULL);
+            if (S.start_page == PG_ABOUT && S.update_auto)
+                upd_check();
+            if (S.start_page == PG_OCR && S.ocr_auto)
+                ocr_install(false);
+        }
         S.ocr_auto = false;
+        S.update_auto = false;
         return FALSE;
     }
     case WM_DRAWITEM: {
@@ -3557,15 +4924,18 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_CTLCOLORSCROLLBAR:
         return (INT_PTR)style.paper_brush;
     case WM_CTLCOLORDLG:
-        return (INT_PTR)style.rail_brush;
+        return (INT_PTR)(S.tr_modal ? style.paper_brush : style.rail_brush);
     case WM_CTLCOLORSTATIC:
-        SetBkColor((HDC)wp, style.rail);
+        SetBkColor((HDC)wp, S.tr_modal ? style.paper : style.rail);
         SetTextColor((HDC)wp, style.ink);
-        return (INT_PTR)style.rail_brush;
+        return (INT_PTR)(S.tr_modal ? style.paper_brush : style.rail_brush);
     case WM_DESTROY:
-        RemovePropW(h, SETTINGS_MARK);
+        if (!S.tr_modal)
+            RemovePropW(h, SETTINGS_MARK);
+        tr_test_cancel_now();
         S.viewport = NULL;
         tip_anchor = NULL;
+        memset(S.nav, 0, sizeof S.nav);
         memset(S.page, 0, sizeof S.page);
         memset(S.page_width, 0, sizeof S.page_width);
         if (style.body)
@@ -3576,6 +4946,12 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             DeleteObject(style.heading);
         if (style.title)
             DeleteObject(style.title);
+        if (style.small)
+            DeleteObject(style.small);
+        if (style.small_sel)
+            DeleteObject(style.small_sel);
+        if (style.mono)
+            DeleteObject(style.mono);
         pref_tip = NULL; /* Windows destroys the owned tip with this dialog. */
         if (style.button_dc) DeleteDC(style.button_dc);
         if (style.button_bitmap) DeleteObject(style.button_bitmap);
@@ -3622,6 +4998,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
         pref_palette();
+        tr_apply_theme_edits();
         RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
         return FALSE;
     case WM_DPICHANGED:
@@ -3681,16 +5058,19 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_APP_SHOW_PAGE:
-        if ((int)wp >= 0 && (int)wp < PG_COUNT) {
+        if (!S.tr_modal && (int)wp >= 0 && (int)wp < PG_COUNT) {
             select_page((int)wp);
-            if ((int)wp == PG_UPDATE)
+            if ((int)wp == PG_ABOUT && lp == 2)
                 upd_check();
             if ((int)wp == PG_OCR) {
                 ocr_show(); /* it may have been installed or removed meanwhile */
-                if (lp && !S.ocr_busy)
+                if (lp == 1 && !S.ocr_busy)
                     ocr_install(false);
             }
         }
+        return TRUE;
+    case WM_APP_TR_TEST_DONE:
+        tr_test_done((void *)lp);
         return TRUE;
     case WM_APP_OCR_PROGRESS: {
         WCHAR t[48];
@@ -3712,7 +5092,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             S.custom = *S.cfg.rec_dir != 0;
             select_page(current);
         }
-        if (S.active_page >= 0)
+        if (S.active_page >= 0 && S.nav[S.active_page])
             show_tip(S.nav[S.active_page], T(SETTINGS_SAVE_FAILED), true);
         return TRUE;
     case WM_COMMAND:
@@ -3733,67 +5113,76 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 static void helper_init(HINSTANCE inst)
 {
+    static bool initialized;
     S.inst = inst;
-    HMODULE cc = LoadLibraryW(L"comctl32.dll"), sh = LoadLibraryW(L"shell32.dll");
-    PFN_InitCommonControlsEx icc = cc ? (PFN_InitCommonControlsEx)(void *)GetProcAddress(cc, "InitCommonControlsEx") : NULL;
-    if (icc) {
-        INITCOMMONCONTROLSEX ic = {sizeof ic,
-                                   ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};
-        icc(&ic);
+    if (!initialized) {
+        initialized = true;
+        HMODULE cc = LoadLibraryW(L"comctl32.dll"), sh = LoadLibraryW(L"shell32.dll");
+        PFN_InitCommonControlsEx icc = cc ? (PFN_InitCommonControlsEx)(void *)GetProcAddress(cc, "InitCommonControlsEx") : NULL;
+        if (icc) {
+            INITCOMMONCONTROLSEX ic = {sizeof ic,
+                                       ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};
+            icc(&ic);
+        }
+        if (sh) {
+            S.folder = (PFN_SHGetFolderPathW)(void *)GetProcAddress(sh, "SHGetFolderPathW");
+            S.shell_exec = (PFN_ShellExecuteW)(void *)GetProcAddress(sh, "ShellExecuteW");
+        }
+        if (cc) {
+            S.subclass = (PFN_SetWindowSubclass)(void *)GetProcAddress(cc, "SetWindowSubclass");
+            S.subclass_default = (PFN_DefSubclassProc)(void *)GetProcAddress(cc, "DefSubclassProc");
+        }
+        WNDCLASSW wc = {0};
+        wc.lpfnWndProc = hk_proc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursorW(NULL, IDC_HAND);
+        wc.lpszClassName = L"CapGo.hotkey";
+        RegisterClassW(&wc);
+        wc.lpfnWndProc = viewport_proc;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.lpszClassName = kViewport;
+        RegisterClassW(&wc);
+        wc.lpfnWndProc = toollist_proc;
+        wc.lpszClassName = L"CapGo.toollist";
+        RegisterClassW(&wc);
+        wc.lpfnWndProc = toolpreview_proc;
+        wc.lpszClassName = L"CapGo.toolpreview";
+        RegisterClassW(&wc);
+        wc.lpfnWndProc = tooltabs_proc;
+        wc.lpszClassName = L"CapGo.tooltabs";
+        RegisterClassW(&wc);
+        wc.lpfnWndProc = trlist_proc;
+        wc.lpszClassName = L"CapGo.trlist";
+        RegisterClassW(&wc);
     }
-    if (sh) {
-        S.folder = (PFN_SHGetFolderPathW)(void *)GetProcAddress(sh, "SHGetFolderPathW");
-        S.shell_exec = (PFN_ShellExecuteW)(void *)GetProcAddress(sh, "ShellExecuteW");
-    }
-    if (cc) {
-        S.subclass = (PFN_SetWindowSubclass)(void *)GetProcAddress(cc, "SetWindowSubclass");
-        S.subclass_default = (PFN_DefSubclassProc)(void *)GetProcAddress(cc, "DefSubclassProc");
-    }
-    WNDCLASSW wc = {0};
-    wc.lpfnWndProc = hk_proc;
-    wc.hInstance = inst;
-    wc.hCursor = LoadCursorW(NULL, IDC_HAND);
-    wc.lpszClassName = L"CapGo.hotkey";
-    RegisterClassW(&wc);
-    wc.lpfnWndProc = viewport_proc;
-    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.lpszClassName = kViewport;
-    RegisterClassW(&wc);
-    wc.lpfnWndProc = toollist_proc;
-    wc.lpszClassName = L"CapGo.toollist";
-    RegisterClassW(&wc);
-    wc.lpfnWndProc = toolpreview_proc;
-    wc.lpszClassName = L"CapGo.toolpreview";
-    RegisterClassW(&wc);
-    wc.lpfnWndProc = tooltabs_proc;
-    wc.lpszClassName = L"CapGo.tooltabs";
-    RegisterClassW(&wc);
     S.portable = !update_installed_copy();
     for (int id = 1; id < HK_COUNT; id++)
         S.state[id] = 2;
     config_load(&S.cfg);
     S.saved = S.cfg;
+    agent_sync_state();
 }
 
 int settings_main(HINSTANCE inst, const WCHAR *page)
 {
     S.ocr_auto = page && arg_eq(page, L"ocr-install"); /* from the installer: download the module at once */
-    S.start_page = !page                                  ? PG_GENERAL
-                   : arg_eq(page, L"update")              ? PG_UPDATE
-                   : arg_eq(page, L"translate")            ? PG_TRANSLATE
-                   : arg_eq(page, L"ocr") || S.ocr_auto   ? PG_OCR
-                   : arg_eq(page, L"about")               ? PG_ABOUT
-                   : arg_eq(page, L"capture")             ? PG_CAPTURE
-                   : arg_eq(page, L"toolbar")             ? PG_TOOLBAR
-                   : arg_eq(page, L"pin")                 ? PG_PIN
-                   : arg_eq(page, L"record")              ? PG_RECORD
-                   : arg_eq(page, L"picker")              ? PG_PICKER
-                   : arg_eq(page, L"hotkeys")             ? PG_HOTKEYS
-                                                          : PG_GENERAL;
+    S.update_auto = page && arg_eq(page, L"update");
+    S.start_page = !page                                     ? PG_GENERAL
+                   : S.update_auto || arg_eq(page, L"about") ? PG_ABOUT
+                   : arg_eq(page, L"translate")              ? PG_TRANSLATE
+                   : arg_eq(page, L"agent")                  ? PG_AGENT
+                   : arg_eq(page, L"ocr") || S.ocr_auto      ? PG_OCR
+                   : arg_eq(page, L"capture")                ? PG_CAPTURE
+                   : arg_eq(page, L"toolbar")                ? PG_TOOLBAR
+                   : arg_eq(page, L"pin")                    ? PG_PIN
+                   : arg_eq(page, L"record")                 ? PG_RECORD
+                   : arg_eq(page, L"picker")                 ? PG_PICKER
+                   : arg_eq(page, L"hotkeys")                ? PG_HOTKEYS
+                                                             : PG_GENERAL;
     HWND open = ipc_find_dialog(SETTINGS_MARK);
     if (open) {
         if (page)
-            PostMessageW(open, WM_APP_SHOW_PAGE, (WPARAM)S.start_page, S.ocr_auto);
+            PostMessageW(open, WM_APP_SHOW_PAGE, (WPARAM)S.start_page, S.ocr_auto ? 1 : S.update_auto ? 2 : 0);
         ShowWindow(open, SW_RESTORE);
         SetForegroundWindow(open);
         return 0;
@@ -3830,6 +5219,18 @@ int settings_main(HINSTANCE inst, const WCHAR *page)
         }
     }
     return 0;
+}
+
+void settings_translate_manage(HWND owner)
+{
+    helper_init(GetModuleHandleW(NULL));
+    S.tr_modal = true;
+    S.start_page = PG_TRANSLATE;
+    S.reopen = false;
+    S.ocr_auto = false;
+    S.update_auto = false;
+    lang_dialog_box(S.inst, IDD_SETTINGS, owner, main_proc);
+    S.tr_modal = false;
 }
 
 int shortcuts_main(HINSTANCE inst)

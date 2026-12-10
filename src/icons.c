@@ -3,7 +3,7 @@
 #include "draw.h"
 #include "icons_data.h"
 
-_Static_assert(IC_DATA_COUNT == IC_HELP + 1, "icons_data.h matches draw.h enum");
+_Static_assert(IC_DATA_COUNT == IC_AG_GROK + 1, "icons_data.h matches draw.h enum");
 
 static inline int ic_round(float v)
 {

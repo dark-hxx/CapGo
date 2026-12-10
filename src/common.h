@@ -49,6 +49,8 @@ enum {
     EXIT_NOTHING = 4,
     EXIT_HOTKEY = 5,
     EXIT_CANCELLED = 6, /* capture cancelled, or translation interrupted by Ctrl+C */
+    EXIT_TIMEOUT = 7,   /* --wait --timeout expired */
+    EXIT_FORBIDDEN = 8, /* headless CLI capture disabled in preferences */
 };
 
 /* Private window messages of the daemon window. */
@@ -103,8 +105,23 @@ HWND ipc_find(void);
 HWND ipc_find_dialog(const WCHAR *mark); /* the open dialog carrying that mark (settings.h), or NULL */
 bool ipc_close(HWND w);                  /* tells a CapGo window to close, with what is in front; false: it cannot be told */
 /* Run a command in the daemon. Returns its exit code, -1 if it could not be reached, -2 if it quit before an
- * answer that was pending (`capture --wait`) came. */
+ * answer that was pending (`capture --wait`) came, or -3 if `--timeout` expired while waiting. */
 int ipc_call(HWND daemon, int argc, WCHAR **argv, Str *reply);
+
+#ifndef SETUP
+typedef struct {
+    HWND hwnd;
+    DWORD pid;
+    RECT rc;
+    bool active;
+    bool minimized;
+    WCHAR title[256];
+    WCHAR process[MAX_PATH];
+} WinInfo;
+int win_enum(WinInfo **out); /* visible top-level windows in Z-order; caller frees *out with mem_free */
+bool win_rect(HWND w, RECT *rc);
+bool wcs_icontains(const WCHAR *haystack, const WCHAR *needle);
+#endif
 
 /* Split a command line with the MSVC rules (no shell32 needed). */
 WCHAR **cmdline_split(const WCHAR *cmd, int *argc);
