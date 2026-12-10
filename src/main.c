@@ -3,6 +3,7 @@
  * --update-check, --ocr, --quick-save, --record, --record-test, --uninstall), each its own
  * short-lived process. */
 #include "common.h"
+#include "annotate.h"
 #include "config.h"
 #include "image.h"
 #include "install.h"
@@ -487,14 +488,37 @@ static void status_text(Str *out)
     }
 }
 
+static void json_err(Str *out, int code, const WCHAR *kind, const WCHAR *msg)
+{
+    Str clean = {0};
+    if (msg) {
+        int n = lstrlenW(msg);
+        while (n > 0 && (msg[n - 1] == L'\n' || msg[n - 1] == L'\r'))
+            n--;
+        str_addn(&clean, msg, n);
+    }
+    str_addf(out, L"{\"ok\":false,\"code\":%d,\"error\":", code);
+    str_add_json(out, kind ? kind : L"failed");
+    str_add(out, L",\"message\":");
+    str_add_json(out, clean.p ? clean.p : L"");
+    str_add(out, L"}\n");
+    str_free(&clean);
+}
+
 static void status_json(Str *out)
 {
     static const WCHAR *keys[HK_COUNT] = {NULL,      L"capture",     L"copy",   L"quick", L"pin",
                                           L"toggle_pins", L"picker", L"record", L"ocr",   L"ocr_copy",
                                           L"translate", L"translate_clipboard", L"translate_capture"};
-    str_addf(out, L"{\"running\":true,\"version\":\"%s\",\"pid\":%lu,\"backend\":\"%s\",\"capturing\":%s,\"pins\":%d,",
-             CAPGO_VERSION, GetCurrentProcessId(), shot_backend(), ov_active() ? L"true" : L"false", pin_count());
-    str_add(out, L"\"hotkeys\":{");
+    WCHAR exe[MAX_PATH];
+    DWORD exen = GetModuleFileNameW(NULL, exe, COUNTOF(exe));
+    str_addf(out,
+             L"{\"running\":true,\"version\":\"%s\",\"pid\":%lu,\"backend\":\"%s\",\"capturing\":%s,"
+             L"\"pins\":%d,\"ocr_installed\":%s,\"cli_capture\":%s,\"exe\":",
+             CAPGO_VERSION, GetCurrentProcessId(), shot_backend(), ov_active() ? L"true" : L"false", pin_count(),
+             ocr_there ? L"true" : L"false", D.cfg.cli_capture ? L"true" : L"false");
+    str_add_json(out, exen && exen < COUNTOF(exe) ? exe : L"");
+    str_add(out, L",\"hotkeys\":{");
     for (int id = 1; id < HK_COUNT; id++)
         str_addf(out, L"%s\"%s\":{\"key\":\"%s\",\"ok\":%s}", id > 1 ? L"," : L"", keys[id], D.hk[id].text,
                  D.hk[id].ok ? L"true" : L"false");
@@ -845,8 +869,8 @@ static int cmd_start(int argc, WCHAR **argv, bool json, Str *out)
     return hotkeys_ok() ? EXIT_OK : EXIT_HOTKEY;
 }
 
-/* One capture opened by `capture` without --rect or --full, from then until it and what it began (a save dialog, a
- * long screenshot) are over: phase is CAP_NONE again then, the one thing to look at to know whether all is done. */
+/* One capture opened by `capture` without --rect/--full/--window, from then until it and what it began
+ * (a save dialog, a long screenshot) are over: phase is CAP_NONE again then. */
 enum { CAP_NONE, CAP_OPEN, CAP_CLOSED, CAP_LONG };
 static struct {
     int phase;
@@ -855,15 +879,249 @@ static struct {
     bool clip, pin, folder;   /* the outputs asked for in place of the copy: also out, a file or a folder */
     bool json;
     bool saved, copied, pinned;
+    int max_width;
     WCHAR out[MAX_PATH * 2];
     WCHAR file[MAX_PATH * 2]; /* the file written, or that could not be */
     HWND waiter;              /* the reply window of `capture --wait` */
 } K;
 
+static struct {
+    HWND waiter;
+    bool json;
+    bool pending;
+} PK;
+
 static bool folder_file(WCHAR *path, POINT at);
 static void capture_end(int how, const uint32_t *px, int w, int h);
 
-static int capture_now(RECT sr, WCHAR *path, bool folder, bool clip, bool pin, bool json, Str *out)
+static bool parse_pos_int(const WCHAR *s, int lo, int hi, int *out)
+{
+    if (!s || !*s)
+        return false;
+    long long v = 0;
+    for (; *s; s++) {
+        if (*s < L'0' || *s > L'9' || v > hi)
+            return false;
+        v = v * 10 + (*s - L'0');
+    }
+    if (v < lo || v > hi)
+        return false;
+    *out = (int)v;
+    return true;
+}
+
+static bool make_temp_png(WCHAR *out, int cap)
+{
+    WCHAR tmp[MAX_PATH];
+    DWORD n = GetTempPathW(COUNTOF(tmp), tmp);
+    if (!n || n + 48 >= (DWORD)cap)
+        return false;
+    WCHAR dir[MAX_PATH + 16];
+    wsprintfW(dir, L"%sCapGo", tmp);
+    CreateDirectoryW(dir, NULL);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    static LONG seq;
+    LONG id = InterlockedIncrement(&seq);
+    for (int tries = 0; tries < 100; tries++) {
+        wsprintfW(out, L"%s\\cap_%04u%02u%02u_%02u%02u%02u_%03u_%lu.png", dir, st.wYear, st.wMonth, st.wDay, st.wHour,
+                  st.wMinute, st.wSecond, st.wMilliseconds,
+                  (unsigned long)((GetCurrentProcessId() ^ (DWORD)(id + tries)) & 0xFFFFu));
+        if (GetFileAttributesW(out) == INVALID_FILE_ATTRIBUTES)
+            return true;
+    }
+    return false;
+}
+
+static bool img_scale_max_width(Img *im, int max_w)
+{
+    if (max_w <= 0 || im->w <= max_w)
+        return true;
+    int nw = max_w;
+    int nh = MAXI(1, (int)(((long long)im->h * nw + im->w / 2) / im->w));
+    Img dst;
+    if (!img_create(&dst, nw, nh))
+        return false;
+    SetStretchBltMode(dst.dc, HALFTONE);
+    SetBrushOrgEx(dst.dc, 0, 0, NULL);
+    BOOL ok = StretchBlt(dst.dc, 0, 0, nw, nh, im->dc, 0, 0, im->w, im->h, SRCCOPY);
+    GdiFlush();
+    if (!ok) {
+        img_destroy(&dst);
+        return false;
+    }
+    size_t total = (size_t)nw * (size_t)nh;
+    for (size_t i = 0; i < total; i++)
+        dst.px[i] |= 0xFF000000u;
+    img_destroy(im);
+    *im = dst;
+    return true;
+}
+
+typedef struct {
+    int want, cur;
+    bool found;
+    RECT rc;
+} MonFind;
+
+static BOOL CALLBACK find_mon_cb(HMONITOR hm, HDC hdc, LPRECT lprc, LPARAM data)
+{
+    (void)hdc;
+    (void)lprc;
+    MonFind *f = (MonFind *)data;
+    MONITORINFO mi = {sizeof mi};
+    if (!GetMonitorInfoW(hm, &mi))
+        return TRUE;
+    f->cur++;
+    if (f->cur == f->want) {
+        f->found = true;
+        f->rc = mi.rcMonitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static bool monitor_rect(int idx, RECT *rc)
+{
+    MonFind f = {idx, 0, false, {0}};
+    EnumDisplayMonitors(NULL, NULL, find_mon_cb, (LPARAM)&f);
+    if (f.found)
+        *rc = f.rc;
+    return f.found;
+}
+
+static bool parse_hwnd_spec(const WCHAR *s, HWND *out, bool *explicit_hex)
+{
+    *explicit_hex = false;
+    if (!s || !*s)
+        return false;
+    uintptr_t v = 0;
+    if (s[0] == L'0' && (s[1] == L'x' || s[1] == L'X')) {
+        *explicit_hex = true;
+        s += 2;
+        if (!*s)
+            return false;
+        for (; *s; s++) {
+            int d = (*s >= L'0' && *s <= L'9')   ? *s - L'0'
+                    : (*s >= L'a' && *s <= L'f') ? *s - L'a' + 10
+                    : (*s >= L'A' && *s <= L'F') ? *s - L'A' + 10
+                                                 : -1;
+            if (d < 0 || v > (UINTPTR_MAX >> 4))
+                return false;
+            v = (v << 4) | (uintptr_t)d;
+        }
+        *out = (HWND)v;
+        return true;
+    }
+    for (; *s; s++) {
+        if (*s < L'0' || *s > L'9' || v > (UINTPTR_MAX - 9) / 10)
+            return false;
+        v = v * 10 + (uintptr_t)(*s - L'0');
+    }
+    *out = (HWND)v;
+    return true;
+}
+
+static bool proc_stem_eq(const WCHAR *proc, const WCHAR *spec)
+{
+    if (!proc || !proc[0])
+        return false;
+    if (arg_eq(proc, spec))
+        return true;
+    int pn = lstrlenW(proc);
+    if (pn > 4 && arg_eq(proc + pn - 4, L".exe")) {
+        WCHAR stem[MAX_PATH];
+        lstrcpynW(stem, proc, MINI(COUNTOF(stem), pn - 3));
+        return arg_eq(stem, spec);
+    }
+    return false;
+}
+
+static int resolve_window(const WCHAR *spec, bool json, Str *out, RECT *rc)
+{
+    if (arg_eq(spec, L"active")) {
+        HWND fg = GetForegroundWindow();
+        if (!fg || fg == D.hwnd || !IsWindowVisible(fg)) {
+            if (json)
+                json_err(out, EXIT_FAIL, L"window_not_found", T(ERR_WINDOW_NOT_FOUND));
+            else
+                str_addf(out, T(ERR_WINDOW_NOT_FOUND), spec);
+            return EXIT_FAIL;
+        }
+        if (IsIconic(fg)) {
+            if (json)
+                json_err(out, EXIT_FAIL, L"window_minimized", T(ERR_WINDOW_MINIMIZED));
+            else
+                str_add(out, T(ERR_WINDOW_MINIMIZED));
+            return EXIT_FAIL;
+        }
+        if (!win_rect(fg, rc) || rect_empty(rc)) {
+            if (json)
+                json_err(out, EXIT_FAIL, L"window_not_found", T(ERR_WINDOW_NOT_FOUND));
+            else
+                str_addf(out, T(ERR_WINDOW_NOT_FOUND), spec);
+            return EXIT_FAIL;
+        }
+        return EXIT_OK;
+    }
+    HWND hw = NULL;
+    bool hex = false;
+    if (parse_hwnd_spec(spec, &hw, &hex)) {
+        if (hw && IsWindow(hw) && IsWindowVisible(hw)) {
+            if (IsIconic(hw)) {
+                if (json)
+                    json_err(out, EXIT_FAIL, L"window_minimized", T(ERR_WINDOW_MINIMIZED));
+                else
+                    str_add(out, T(ERR_WINDOW_MINIMIZED));
+                return EXIT_FAIL;
+            }
+            if (win_rect(hw, rc) && !rect_empty(rc))
+                return EXIT_OK;
+        }
+        if (hex) {
+            Str msg = {0};
+            str_addf(&msg, T(ERR_WINDOW_NOT_FOUND), spec);
+            if (json)
+                json_err(out, EXIT_FAIL, L"window_not_found", msg.p ? msg.p : L"");
+            else if (msg.p)
+                str_add(out, msg.p);
+            str_free(&msg);
+            return EXIT_FAIL;
+        }
+    }
+    WinInfo *list = NULL;
+    int n = win_enum(&list);
+    int match = -1;
+    for (int i = 0; i < n && match < 0; i++)
+        if (arg_eq(list[i].title, spec) || proc_stem_eq(list[i].process, spec))
+            match = i;
+    for (int i = 0; i < n && match < 0; i++)
+        if (wcs_icontains(list[i].title, spec) || wcs_icontains(list[i].process, spec))
+            match = i;
+    int code = EXIT_OK;
+    if (match < 0) {
+        Str msg = {0};
+        str_addf(&msg, T(ERR_WINDOW_NOT_FOUND), spec);
+        if (json)
+            json_err(out, EXIT_FAIL, L"window_not_found", msg.p ? msg.p : L"");
+        else if (msg.p)
+            str_add(out, msg.p);
+        str_free(&msg);
+        code = EXIT_FAIL;
+    } else if (list[match].minimized) {
+        if (json)
+            json_err(out, EXIT_FAIL, L"window_minimized", T(ERR_WINDOW_MINIMIZED));
+        else
+            str_add(out, T(ERR_WINDOW_MINIMIZED));
+        code = EXIT_FAIL;
+    } else {
+        *rc = list[match].rc;
+    }
+    mem_free(list);
+    return code;
+}
+
+static int capture_now(RECT sr, WCHAR *path, bool folder, bool clip, bool pin, int max_width, bool json, Str *out)
 {
     Shot sh;
     if (!shot_take_in(&sh, &sr)) { /* only the monitors that meet sr */
@@ -888,6 +1146,13 @@ static int capture_now(RECT sr, WCHAR *path, bool folder, bool clip, bool pin, b
     }
     shot_copy(&sh, cr, im.px, w);
     shot_free(&sh);
+    if (!img_scale_max_width(&im, max_width)) {
+        img_destroy(&im);
+        str_add(out, T(NO_MEMORY));
+        return EXIT_FAIL;
+    }
+    w = im.w;
+    h = im.h;
     bool saved = false, copied = false, pinned = false;
     if (path) /* a folder: the file's name is made for the middle of what was taken */
         saved = (!folder || folder_file(path, (POINT){(r.left + r.right) / 2, (r.top + r.bottom) / 2})) &&
@@ -926,19 +1191,48 @@ static int capture_now(RECT sr, WCHAR *path, bool folder, bool clip, bool pin, b
 
 static int cmd_capture(int argc, WCHAR **argv, const WCHAR *cwd, bool json, Str *out)
 {
-    static const WCHAR *flags[] = {L"--json", L"--full", L"--clip", L"--pin", L"--wait", L"--once", NULL};
-    static const WCHAR *opts[] = {L"--rect", L"--out", NULL};
+    static const WCHAR *flags[] = {L"--json", L"--full", L"--clip", L"--pin", L"--wait", L"--once", L"--temp", NULL};
+    static const WCHAR *opts[] = {L"--rect", L"--out", L"--window", L"--monitor", L"--max-width", L"--timeout", NULL};
     if (!args_valid(argc, argv, flags, opts, 0, out))
         return EXIT_USAGE;
     const WCHAR *rect = opt_val(argc, argv, L"--rect"), *file = opt_val(argc, argv, L"--out");
-    bool full = opt_has(argc, argv, L"--full"), clip = opt_has(argc, argv, L"--clip"), pin = opt_has(argc, argv, L"--pin");
+    const WCHAR *win_spec = opt_val(argc, argv, L"--window"), *mon_spec = opt_val(argc, argv, L"--monitor");
+    const WCHAR *maxw_spec = opt_val(argc, argv, L"--max-width"), *to_spec = opt_val(argc, argv, L"--timeout");
+    bool full = opt_has(argc, argv, L"--full"), clip = opt_has(argc, argv, L"--clip"),
+         pin = opt_has(argc, argv, L"--pin"), temp = opt_has(argc, argv, L"--temp"),
+         wait = opt_has(argc, argv, L"--wait");
+
+    if ((full ? 1 : 0) + (rect != NULL) + (win_spec != NULL) > 1 || (mon_spec && !full) || (temp && file) ||
+        (to_spec && !wait)) {
+        str_add(out, T(ERR_OPT_CONFLICT));
+        return EXIT_USAGE;
+    }
+    int tv = 0, max_w = 0;
+    if (to_spec && !parse_pos_int(to_spec, 1, 3600, &tv)) {
+        str_add(out, T(ERR_TIMEOUT_VAL));
+        return EXIT_USAGE;
+    }
+    if (maxw_spec && !parse_pos_int(maxw_spec, 16, 16384, &max_w)) {
+        str_add(out, T(ERR_MAX_WIDTH));
+        return EXIT_USAGE;
+    }
+    if ((full || rect || win_spec) && !D.cfg.cli_capture) {
+        str_add(out, T(ERR_CLI_CAPTURE_OFF));
+        return EXIT_FORBIDDEN;
+    }
+
     WCHAR path[MAX_PATH * 2];
     bool folder = false;
+    bool has_out = temp || file != NULL;
     if (ov_active()) {
         str_add(out, T(CAPTURING));
         return EXIT_FAIL;
     }
-    if (!rect && !full) { /* the capture F1 opens; what was asked for comes out when it is confirmed the way that copies */
+    if (!rect && !full && !win_spec) { /* the capture F1 opens */
+        if (temp && !make_temp_png(path, COUNTOF(path))) {
+            str_add(out, T(CAP_FAILED));
+            return EXIT_FAIL;
+        }
         if (file && !out_path(cwd, file, path, COUNTOF(path), &folder)) {
             str_addf(out, T(SAVE_FAILED), path);
             return EXIT_FAIL;
@@ -947,35 +1241,49 @@ static int cmd_capture(int argc, WCHAR **argv, const WCHAR *cwd, bool json, Str 
             capture_end(K.how, NULL, 0, 0);
         memset(&K, 0, sizeof K);
         K.phase = CAP_OPEN;
-        K.clip = clip, K.pin = pin, K.folder = folder, K.json = json;
-        if (file)
+        K.clip = clip, K.pin = pin, K.folder = folder, K.json = json, K.max_width = max_w;
+        if (has_out)
             lstrcpyW(K.out, path);
         if (!ov_begin()) {
             K.phase = CAP_NONE;
             str_add(out, T(CAP_CANNOT));
             return EXIT_FAIL;
         }
-        return opt_has(argc, argv, L"--wait") ? EXIT_PENDING : EXIT_OK;
+        return wait ? EXIT_PENDING : EXIT_OK;
     }
     RECT sr;
     if (rect) {
         int v[4];
-        if (full || !parse_ints(rect, v, 4) || v[2] <= 0 || v[3] <= 0) {
+        if (!parse_ints(rect, v, 4) || v[2] <= 0 || v[3] <= 0) {
             str_add(out, T(ERR_RECT));
             return EXIT_USAGE;
         }
         SetRect(&sr, v[0], v[1], v[0] + v[2], v[1] + v[3]);
+    } else if (win_spec) {
+        int rc = resolve_window(win_spec, json, out, &sr);
+        if (rc != EXIT_OK)
+            return rc;
+    } else if (mon_spec) {
+        int mon_idx = 0;
+        if (!parse_pos_int(mon_spec, 1, 64, &mon_idx) || !monitor_rect(mon_idx, &sr)) {
+            str_addf(out, T(ERR_MONITOR_RANGE), mon_spec);
+            return EXIT_USAGE;
+        }
     } else {
         int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
         SetRect(&sr, x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN), y + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    }
+    if (temp && !make_temp_png(path, COUNTOF(path))) {
+        str_add(out, T(CAP_FAILED));
+        return EXIT_FAIL;
     }
     if (file && !out_path(cwd, file, path, COUNTOF(path), &folder)) {
         str_addf(out, T(SAVE_FAILED), path);
         return EXIT_FAIL;
     }
-    if (!file && !pin)
+    if (!has_out && !pin)
         clip = true; /* the useful default */
-    return capture_now(sr, file ? path : NULL, folder, clip, pin, json, out);
+    return capture_now(sr, has_out ? path : NULL, folder, clip, pin, max_w, json, out);
 }
 
 /* CapGo opened by hand with the setting on: the capture of `capture`, unless one is on the screen */
@@ -988,16 +1296,182 @@ static void open_capture(void)
     str_free(&out);
 }
 
+static int cmd_clipboard(int argc, WCHAR **argv, const WCHAR *cwd, bool json, Str *out)
+{
+    static const WCHAR *flags[] = {L"--json", L"--temp", L"--text", L"--once", NULL};
+    static const WCHAR *opts[] = {L"--save", NULL};
+    if (!args_valid(argc, argv, flags, opts, 0, out))
+        return EXIT_USAGE;
+    const WCHAR *save = opt_val(argc, argv, L"--save");
+    bool temp = opt_has(argc, argv, L"--temp"), text_mode = opt_has(argc, argv, L"--text");
+    if ((save && temp) || (text_mode && (save || temp))) {
+        str_add(out, T(ERR_OPT_CONFLICT));
+        return EXIT_USAGE;
+    }
+    if (save || temp) {
+        WCHAR path[MAX_PATH * 2];
+        bool folder = false;
+        if (temp && !make_temp_png(path, COUNTOF(path))) {
+            str_add(out, T(CAP_FAILED));
+            return EXIT_FAIL;
+        }
+        if (save && !out_path(cwd, save, path, COUNTOF(path), &folder)) {
+            str_addf(out, T(SAVE_FAILED), path);
+            return EXIT_FAIL;
+        }
+        Img im;
+        int rc = clip_get_image(D.hwnd, &im, false);
+        if (rc == EXIT_NOTHING) {
+            if (json)
+                json_err(out, EXIT_NOTHING, L"no_image", T(CLIP_NO_IMAGE));
+            else
+                str_add(out, T(CLIP_NO_IMAGE));
+            return EXIT_NOTHING;
+        }
+        if (rc != EXIT_OK) {
+            str_add(out, T(CLIP_FAILED));
+            return EXIT_FAIL;
+        }
+        POINT mid = {0, 0};
+        GetCursorPos(&mid);
+        bool ok = (!folder || folder_file(path, mid)) && image_save(path, im.px, im.w, im.w, im.h);
+        int w = im.w, h = im.h;
+        img_destroy(&im);
+        if (!ok) {
+            str_addf(out, T(SAVE_FAILED), path);
+            return EXIT_FAIL;
+        }
+        if (json) {
+            str_add(out, L"{\"ok\":true,\"type\":\"image\",\"file\":");
+            str_add_json(out, path);
+            str_addf(out, L",\"width\":%d,\"height\":%d}\n", w, h);
+        } else {
+            str_addf(out, T(SAVED), path);
+        }
+        return EXIT_OK;
+    }
+    if (text_mode) {
+        if (!OpenClipboard(D.hwnd)) {
+            str_add(out, T(CLIP_FAILED));
+            return EXIT_FAIL;
+        }
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        const WCHAR *s = h ? GlobalLock(h) : NULL;
+        Str txt = {0};
+        if (s && *s)
+            str_add(&txt, s);
+        if (h && s)
+            GlobalUnlock(h);
+        CloseClipboard();
+        if (!txt.n) {
+            str_free(&txt);
+            if (json)
+                json_err(out, EXIT_NOTHING, L"no_text", T(CLIP_EMPTY_TEXT));
+            else
+                str_add(out, T(CLIP_EMPTY_TEXT));
+            return EXIT_NOTHING;
+        }
+        if (json) {
+            str_add(out, L"{\"ok\":true,\"type\":\"text\",\"text\":");
+            str_add_json(out, txt.p);
+            str_add(out, L"}\n");
+        } else {
+            str_add(out, txt.p);
+            str_add(out, L"\n");
+        }
+        str_free(&txt);
+        return EXIT_OK;
+    }
+    Img im;
+    int rc = clip_get_image(D.hwnd, &im, false);
+    if (rc == EXIT_OK) {
+        int w = im.w, h = im.h;
+        img_destroy(&im);
+        if (json)
+            str_addf(out, L"{\"ok\":true,\"type\":\"image\",\"width\":%d,\"height\":%d}\n", w, h);
+        else
+            str_addf(out, T(CLIP_TYPE_FMT), L"image");
+        return EXIT_OK;
+    }
+    bool has_text = false;
+    if (OpenClipboard(D.hwnd)) {
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        const WCHAR *s = h ? GlobalLock(h) : NULL;
+        has_text = s && *s;
+        if (h && s)
+            GlobalUnlock(h);
+        CloseClipboard();
+    }
+    const WCHAR *kind = has_text ? L"text" : L"empty";
+    if (json)
+        str_addf(out, L"{\"ok\":true,\"type\":\"%s\"}\n", kind);
+    else
+        str_addf(out, T(CLIP_TYPE_FMT), kind);
+    return EXIT_OK;
+}
+
 static int cmd_pin(int argc, WCHAR **argv, const WCHAR *cwd, bool json, Str *out)
 {
-    static const WCHAR *flags[] = {L"--json", NULL};
-    static const WCHAR *opts[] = {NULL};
+    static const WCHAR *flags[] = {L"--json", L"--list", L"--once", NULL};
+    static const WCHAR *opts[] = {L"--pos", L"--close", NULL};
     if (!args_valid(argc, argv, flags, opts, 1, out))
         return EXIT_USAGE;
+    bool list = opt_has(argc, argv, L"--list");
+    const WCHAR *close_arg = opt_val(argc, argv, L"--close");
+    const WCHAR *pos_arg = opt_val(argc, argv, L"--pos");
     const WCHAR *file = NULL;
-    for (int i = 1; i < argc; i++)
+    for (int i = 1; i < argc; i++) {
+        if (arg_eq(argv[i], L"--pos") || arg_eq(argv[i], L"--close")) {
+            i++;
+            continue;
+        }
         if (argv[i][0] != L'-')
             file = argv[i];
+    }
+    if ((list && close_arg) || ((list || close_arg) && (pos_arg || file))) {
+        str_add(out, T(ERR_OPT_CONFLICT));
+        return EXIT_USAGE;
+    }
+    if (list) {
+        pin_list(json, out);
+        return EXIT_OK;
+    }
+    if (close_arg) {
+        if (arg_eq(close_arg, L"all")) {
+            int n = pin_count();
+            pin_close_all();
+            if (json)
+                str_addf(out, L"{\"ok\":true,\"closed\":%d}\n", n);
+            else
+                str_addf(out, T(PIN_CLOSED_ALL), n);
+            return EXIT_OK;
+        }
+        int id = 0;
+        if (!parse_pos_int(close_arg, 1, 1000000, &id)) {
+            str_addf(out, T(ERR_PIN_NOT_FOUND), close_arg);
+            return EXIT_USAGE;
+        }
+        if (!pin_close_id(id)) {
+            Str msg = {0};
+            str_addf(&msg, T(ERR_PIN_NOT_FOUND), close_arg);
+            if (json)
+                json_err(out, EXIT_NOTHING, L"pin_not_found", msg.p ? msg.p : L"");
+            else if (msg.p)
+                str_add(out, msg.p);
+            str_free(&msg);
+            return EXIT_NOTHING;
+        }
+        if (json)
+            str_addf(out, L"{\"ok\":true,\"id\":%d,\"closed\":1}\n", id);
+        else
+            str_addf(out, T(PIN_CLOSED_ONE), id);
+        return EXIT_OK;
+    }
+    int pos[2] = {0, 0};
+    if (pos_arg && !parse_ints(pos_arg, pos, 2)) {
+        str_add(out, T(ERR_PIN_POS));
+        return EXIT_USAGE;
+    }
     Img im;
     int rc;
     WCHAR path[MAX_PATH * 2];
@@ -1015,50 +1489,64 @@ static int cmd_pin(int argc, WCHAR **argv, const WCHAR *cwd, bool json, Str *out
     if (rc)
         return rc;
     int w = im.w, h = im.h;
-    if (!pin_add(&im, 0, 0, true)) {
+    RECT prc = {0};
+    int id = pin_add_id(&im, pos[0], pos[1], !pos_arg, &prc);
+    if (!id) {
         str_add(out, T(PIN_FAILED));
         return EXIT_FAIL;
     }
     if (json)
-        str_addf(out, L"{\"ok\":true,\"width\":%d,\"height\":%d}\n", w, h);
+        str_addf(out, L"{\"ok\":true,\"id\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}\n", id, (int)prc.left,
+                 (int)prc.top, w, h);
     else
         str_addf(out, T(PIN_DONE), w, h);
     return EXIT_OK;
 }
 
-static int cmd_run(int argc, WCHAR **argv, const WCHAR *cwd, Str *out)
+static int cmd_run_body(int argc, WCHAR **argv, const WCHAR *cwd, bool json, Str *out)
 {
-    WCHAR *tmp[66];
-    if (argc == 0 || argv[0][0] == L'-') { /* no command or bare options mean "start" */
-        int tc = 0;
-        tmp[tc++] = L"start";
-        for (int i = 0; i < argc && tc < COUNTOF(tmp); i++)
-            tmp[tc++] = argv[i];
-        argv = tmp;
-        argc = tc;
-    }
-    bool json = opt_has(argc, argv, L"--json");
     const WCHAR *c = argv[0];
     if (arg_eq(c, L"start"))
         return cmd_start(argc, argv, json, out);
     if (arg_eq(c, L"capture"))
         return cmd_capture(argc, argv, cwd, json, out);
+    if (arg_eq(c, L"clipboard"))
+        return cmd_clipboard(argc, argv, cwd, json, out);
     if (arg_eq(c, L"pin"))
         return cmd_pin(argc, argv, cwd, json, out);
     if (arg_eq(c, L"pick")) { /* the color picker: the capture overlay without a selection */
-        static const WCHAR *flags[] = {L"--json", NULL};
-        static const WCHAR *opts[] = {NULL};
+        static const WCHAR *flags[] = {L"--json", L"--wait", L"--once", NULL};
+        static const WCHAR *opts[] = {L"--timeout", NULL};
         if (!args_valid(argc, argv, flags, opts, 0, out))
             return EXIT_USAGE;
+        bool wait = opt_has(argc, argv, L"--wait");
+        const WCHAR *to_spec = opt_val(argc, argv, L"--timeout");
+        int tv = 0;
+        if (to_spec && !wait) {
+            str_add(out, T(ERR_OPT_CONFLICT));
+            return EXIT_USAGE;
+        }
+        if (to_spec && !parse_pos_int(to_spec, 1, 3600, &tv)) {
+            str_add(out, T(ERR_TIMEOUT_VAL));
+            return EXIT_USAGE;
+        }
         if (ov_active()) {
             str_add(out, T(CAPTURING));
             return EXIT_FAIL;
         }
+        if (wait) {
+            PK.json = json;
+            PK.pending = true;
+            PK.waiter = NULL;
+        }
         if (!ov_begin_pick()) {
+            PK.pending = false;
             str_add(out, T(CAP_CANNOT));
             return EXIT_FAIL;
         }
-        return EXIT_OK;
+        if (!wait && json)
+            str_add(out, L"{\"ok\":true}\n");
+        return wait ? EXIT_PENDING : EXIT_OK;
     }
     if (arg_eq(c, L"ruler")) { /* the screen ruler: the capture overlay without a selection */
         static const WCHAR *flags[] = {L"--json", L"--edge", L"--hide", L"--cross", L"--cross-hide", NULL};
@@ -1132,15 +1620,16 @@ static int cmd_run(int argc, WCHAR **argv, const WCHAR *cwd, Str *out)
         open_capture();
         return EXIT_OK;
     }
-    if (arg_eq(c, L"_cancel")) { /* from the text panel: its text was copied, the capture is done */
+    if (arg_eq(c, L"_cancel")) { /* from the text panel, or CLI wait timeout */
         ov_cancel();
         long_cancel();
+        once_check();
         return EXIT_OK;
     }
     /* CapGo was started while it runs (_again), or `settings`; `settings update`, `settings ocr`,
      * `settings about`: on that tab */
     if (arg_eq(c, L"_again") || arg_eq(c, L"settings")) {
-        static const WCHAR *pages[] = {L"update", L"ocr", L"about", L"hotkeys", L"capture", L"toolbar", L"pin", L"record", L"picker", L"translate"};
+        static const WCHAR *pages[] = {L"update", L"ocr", L"about", L"hotkeys", L"capture", L"toolbar", L"pin", L"record", L"picker", L"translate", L"agent"};
         const WCHAR *page = NULL;
         for (int i = 0; argc > 1 && i < COUNTOF(pages); i++)
             if (arg_eq(argv[1], pages[i]))
@@ -1157,6 +1646,40 @@ static int cmd_run(int argc, WCHAR **argv, const WCHAR *cwd, Str *out)
     }
     str_addf(out, T(ERR_UNKNOWN_CMD), c);
     return EXIT_USAGE;
+}
+
+static int cmd_run(int argc, WCHAR **argv, const WCHAR *cwd, Str *out)
+{
+    WCHAR *tmp[66];
+    if (argc == 0 || argv[0][0] == L'-') { /* no command or bare options mean "start" */
+        int tc = 0;
+        tmp[tc++] = L"start";
+        for (int i = 0; i < argc && tc < COUNTOF(tmp); i++)
+            tmp[tc++] = argv[i];
+        argv = tmp;
+        argc = tc;
+    }
+    bool json = opt_has(argc, argv, L"--json");
+    int code = cmd_run_body(argc, argv, cwd, json, out);
+    if (json && code != EXIT_OK && code != EXIT_PENDING && (!out->n || out->p[0] != L'{')) {
+        const WCHAR *kind = code == EXIT_USAGE       ? L"usage"
+                            : code == EXIT_NOT_RUNNING ? L"not_running"
+                            : code == EXIT_NOTHING     ? L"nothing"
+                            : code == EXIT_HOTKEY      ? L"hotkey"
+                            : code == EXIT_CANCELLED   ? L"cancelled"
+                            : code == EXIT_TIMEOUT     ? L"timeout"
+                            : code == EXIT_FORBIDDEN   ? L"forbidden"
+                                                       : L"failed";
+        Str msg = {0};
+        if (out->p && out->n)
+            str_addn(&msg, out->p, out->n);
+        out->n = 0;
+        if (out->p)
+            out->p[0] = 0;
+        json_err(out, code, kind, msg.p ? msg.p : L"");
+        str_free(&msg);
+    }
+    return code;
 }
 
 /* ---- daemon window ------------------------------------------------------------------- */
@@ -1184,8 +1707,13 @@ static LRESULT ipc_handle(HWND h, HWND reply, const COPYDATASTRUCT *cd)
         }
     Str out = {0};
     int code = cmd_run(np - 1, parts + 1, parts[0], &out);
-    if (code == EXIT_PENDING) { /* `capture --wait`: told when the capture is over (capture_end) */
-        K.waiter = reply;
+    if (code == EXIT_PENDING) { /* `capture --wait` or `pick --wait` */
+        if (PK.pending) {
+            PK.pending = false;
+            PK.waiter = reply;
+        } else {
+            K.waiter = reply;
+        }
     } else if (reply && IsWindow(reply)) {
         COPYDATASTRUCT rc = {IPC_REPLY, (DWORD)((out.n + 1) * sizeof(WCHAR)), out.p ? out.p : (WCHAR *)L""};
         SendMessageTimeoutW(reply, WM_COPYDATA, (WPARAM)h, (LPARAM)&rc, SMTO_ABORTIFHUNG, 5000, NULL);
@@ -1639,6 +2167,17 @@ static void capture_end(int how, const uint32_t *px, int w, int h)
     K.how = how;
     bool asked = how == END_COPY && capture_asked();
     if (asked && px) {
+        Img scaled = {0};
+        if (K.max_width > 0 && w > K.max_width && img_create(&scaled, w, h)) {
+            memcpy(scaled.px, px, (size_t)w * h * 4);
+            if (img_scale_max_width(&scaled, K.max_width)) {
+                px = scaled.px;
+                w = scaled.w;
+                h = scaled.h;
+            } else {
+                img_destroy(&scaled);
+            }
+        }
         Img im;
         if (K.out[0]) {
             lstrcpyW(K.file, K.out);
@@ -1651,6 +2190,7 @@ static void capture_end(int how, const uint32_t *px, int w, int h)
             memcpy(im.px, px, (size_t)w * h * 4);
             K.pinned = pin_add(&im, K.r.left, K.r.top, false);
         }
+        img_destroy(&scaled);
     }
     if (!K.waiter)
         return;
@@ -1659,13 +2199,17 @@ static void capture_end(int how, const uint32_t *px, int w, int h)
     bool ok = (!file || K.saved) && (!clip || K.copied) && (!pin || K.pinned);
     int code = how == END_CANCEL || (how == END_LONG && !K.saved && !K.copied && !K.pinned) ? EXIT_CANCELLED
                : ok ? EXIT_OK : EXIT_FAIL;
-    int rw = K.r.right - K.r.left, rh = K.r.bottom - K.r.top;
+    int rw = (asked && px && w > 0) ? w : (int)(K.r.right - K.r.left);
+    int rh = (asked && px && h > 0) ? h : (int)(K.r.bottom - K.r.top);
     WCHAR c = (WCHAR)(L'0' + code);
     Str s = {0};
     str_addn(&s, &c, 1);
     if (K.json) {
-        str_addf(&s, L"{\"ok\":%s,\"action\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"file\":",
-                 code == EXIT_OK ? L"true" : L"false", kHow[how], (int)K.r.left, (int)K.r.top, rw, rh);
+        str_addf(&s, L"{\"ok\":%s,", code == EXIT_OK ? L"true" : L"false");
+        if (code != EXIT_OK)
+            str_addf(&s, L"\"code\":%d,\"error\":\"%s\",", code, code == EXIT_CANCELLED ? L"cancelled" : L"failed");
+        str_addf(&s, L"\"action\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"file\":",
+                 kHow[how], (int)K.r.left, (int)K.r.top, rw, rh);
         if (K.file[0])
             str_add_json(&s, K.file);
         else
@@ -1721,10 +2265,55 @@ void capture_note(int how, const WCHAR *file, bool ok)
     }
 }
 
+int pick_picked(uint32_t rgb, int sx, int sy)
+{
+    if (!PK.waiter)
+        return 0;
+    HWND waiter = PK.waiter;
+    bool json = PK.json;
+    PK.waiter = NULL;
+    int r = (int)((rgb >> 16) & 255), g = (int)((rgb >> 8) & 255), b = (int)(rgb & 255);
+    WCHAR hex[16];
+    wsprintfW(hex, L"#%06X", (unsigned)(rgb & 0xFFFFFFu));
+    WCHAR dec[32];
+    wsprintfW(dec, L"%d, %d, %d", r, g, b);
+    Str s = {0};
+    WCHAR c = (WCHAR)(L'0' + EXIT_OK);
+    str_addn(&s, &c, 1);
+    if (json)
+        str_addf(&s, L"{\"ok\":true,\"hex\":\"%s\",\"r\":%d,\"g\":%d,\"b\":%d,\"rgb\":\"%s\",\"x\":%d,\"y\":%d}\n",
+                 hex, r, g, b, dec, sx, sy);
+    else
+        str_addf(&s, T(PICK_DONE), D.cfg.color_hex ? hex : dec, sx, sy);
+    COPYDATASTRUCT cd = {IPC_DONE, (DWORD)((s.n + 1) * sizeof(WCHAR)), s.p};
+    if (s.p && IsWindow(waiter))
+        SendMessageTimeoutW(waiter, WM_COPYDATA, (WPARAM)D.hwnd, (LPARAM)&cd, SMTO_ABORTIFHUNG, 1000, NULL);
+    str_free(&s);
+    once_check();
+    return 1;
+}
+
 /* ov_cancel, while the selection is still there. The end is told from the message loop, so the copy or the pin the
  * same message goes on to make is part of it; a long screenshot tells its own end. */
 void capture_closing(void)
 {
+    if (PK.waiter) {
+        HWND waiter = PK.waiter;
+        bool json = PK.json;
+        PK.waiter = NULL;
+        Str s = {0};
+        WCHAR c = (WCHAR)(L'0' + EXIT_CANCELLED);
+        str_addn(&s, &c, 1);
+        if (json)
+            json_err(&s, EXIT_CANCELLED, L"cancelled", T(PICK_CANCELLED));
+        else
+            str_add(&s, T(PICK_CANCELLED));
+        COPYDATASTRUCT cd = {IPC_DONE, (DWORD)((s.n + 1) * sizeof(WCHAR)), s.p};
+        if (s.p && IsWindow(waiter))
+            SendMessageTimeoutW(waiter, WM_COPYDATA, (WPARAM)D.hwnd, (LPARAM)&cd, SMTO_ABORTIFHUNG, 1000, NULL);
+        str_free(&s);
+        once_check();
+    }
     const Shot *sh = (const Shot *)(O + OV_SHOT);
     const RECT *sel = (const RECT *)(O + OV_SEL);
     if (K.phase != CAP_OPEN && K.phase != CAP_LONG)
@@ -3140,14 +3729,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         return shortcuts_main(inst);
     if (argc > 1 && arg_eq(argv[1], L"--update-check"))
         return update_check_main();
-    if (argc > 1 && (arg_eq(argv[1], L"--ocr") || arg_eq(argv[1], L"--ocr-file")))
+    if (argc > 1 && (arg_eq(argv[1], L"--ocr") || arg_eq(argv[1], L"--ocr-file") || arg_eq(argv[1], L"--ocr-check") || arg_eq(argv[1], L"--privacy-file")))
         return ocr_helper(argc, argv);
     if (argc > 2 && arg_eq(argv[1], L"--quick-save"))
         return quick_save(argv[2]);
     if (argc > 1 && arg_eq(argv[1], L"--record"))
         return rec_main(argc, argv);
+    if (argc > 1 && arg_eq(argv[1], L"--record-cli"))
+        return rec_cli_main(argc, argv);
     if (argc > 1 && arg_eq(argv[1], L"--record-test"))
         return rec_test_main(argc, argv);
+    if (argc > 1 && arg_eq(argv[1], L"--annotate"))
+        return annotate_cli_main(argc, argv);
+    if (argc > 1 && arg_eq(argv[1], L"--scroll-cli"))
+        return scroll_cli_main(argc, argv);
     if (argc > 1 && arg_eq(argv[1], L"--uninstall"))
         return uninstall_main(argc > 2 && (arg_eq(argv[2], L"/S") || arg_eq(argv[2], L"-S")));
 

@@ -43,6 +43,7 @@ typedef struct {
     bool pin_text;                    /* a clipboard that holds text and no picture can be pinned too */
     bool auto_update;                 /* look for a newer release after start-up, then daily */
     bool exit_ask;                    /* ask before a capture with a selection is left (Esc, the close button) */
+    bool cli_capture;                 /* allow headless CLI capture (--full/--window/--rect) */
     bool also_save;                   /* a capture that is copied or pinned goes into a file as well */
     bool color_hex;                    /* a picked color is copied as #RRGGBB (else R, G, B) */
     bool block_fullscreen;            /* no hotkeys while the window in front fills its screen */

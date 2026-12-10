@@ -29,6 +29,7 @@
 - **Pin and scroll**: keep images or text on top, stitch scrolling captures, pick colors and measure with rulers or crosshairs.
 - **OCR and translation**: optional local text / table recognition and privacy masking, online text / image translation and optional offline translation.
 - **Record and customize**: MP4 / GIF with pause, audio and cursor settings, themes, hotkeys, a dedicated toolbar settings page with live preview, and a command-line interface.
+- **AI Agent & CLI integration**: `CapGo.com` offers monitor/window listing, targeted window and temporary captures, auto-scroll long capture, automatic privacy redaction, batch image annotation & text overlays, MP4/GIF recording, headless local OCR with bounding boxes, clipboard read/export, pin lifecycle control, and a dedicated **AI Agent** settings page with one-click `PATH` setup and bundled Skill installation (`.agents`, Claude Code, Cursor, Antigravity, Codex, Grok), plus a standard [Agent Skill](../skills/capgo/SKILL.md).
 
 Built with C11, x86-64 assembly and native Windows APIs, without the C runtime. OCR and offline translation components are optional.
 
@@ -36,7 +37,7 @@ Built with C11, x86-64 assembly and native Windows APIs, without the C runtime. 
 
 Once published, installers and portable builds will be available on [Releases](https://github.com/dark-hxx/CapGo/releases). The app runs in the system tray. Press **F1** to capture, **F3** to pin, or **F4** for OCR (requires the module). Within a selection, **Enter** copies, **Ctrl+S** saves and **Ctrl+T** pins.
 
-See the [feature list](../FEATURES.md) and [translation guide](translation.md) for details (Simplified Chinese). To build, put MinGW-w64 `gcc` and `windres` on PATH and run:
+See the [feature list](../FEATURES.md), [translation guide](translation.md), and [Agent & CLI guide](agent-cli.md) (Simplified Chinese; install the skill with `npx skills add dark-hxx/CapGo -g`). To build, put MinGW-w64 `gcc` and `windres` on PATH and run:
 
 ```powershell
 .\build.bat

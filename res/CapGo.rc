@@ -13,6 +13,7 @@
 
 IDI_APP ICON "CapGo.ico"
 IDR_LINE2PARA_LICENSE RCDATA "line2para-license.txt"
+IDR_AGENT_SKILL RCDATA "../skills/capgo/SKILL.md"
 
 /* The dialogs give the places and sizes only. Every text is set when a dialog opens,
  * from src/lang_text.h, and the font named here is replaced by the font of the

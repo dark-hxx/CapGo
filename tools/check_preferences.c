@@ -2,6 +2,21 @@
  * only returns the test receiver, so checks and --preview never touch a user's instance. */
 #define ipc_find preferences_test_daemon
 #define ipc_find_dialog preferences_test_dialog
+#include "../src/common.h"
+#define AGENT_HOME_DIR
+static bool agent_home_dir(WCHAR *out, int cap)
+{
+    WCHAR exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, exe, COUNTOF(exe));
+    WCHAR *sl = (n && n < COUNTOF(exe)) ? wcsrchr(exe, L'\\') : NULL;
+    if (!sl || (int)(sl - exe) + 16 >= cap)
+        return false;
+    int dlen = (int)(sl - exe);
+    memcpy(out, exe, (size_t)dlen * sizeof(WCHAR));
+    lstrcpynW(out + dlen, L"\\agent-home", cap - dlen);
+    CreateDirectoryW(out, NULL);
+    return true;
+}
 #include "../src/settings.c"
 
 static HWND test_daemon;
@@ -67,7 +82,7 @@ static void tool_tab_click(HWND page, int tab)
 
 static void tool_row_set_seg(HWND list, int row, int part)
 {
-    int rh = MAXI(1, dip(list, 38));
+    int rh = toollist_row_height(list);
     RECT rc;
     GetClientRect(list, &rc);
     int seg = part == HIT_SEG_BAR ? 0 : (part == HIT_SEG_MORE && S.cfg.toolbar.fold) ? 1 : (S.cfg.toolbar.fold ? 2 : 1);
@@ -79,7 +94,7 @@ static void tool_row_set_seg(HWND list, int row, int part)
 
 static void tool_row_move_btn(HWND list, int row, bool down)
 {
-    int rh = MAXI(1, dip(list, 38));
+    int rh = toollist_row_height(list);
     RECT rc;
     GetClientRect(list, &rc);
     RECT ar = toollist_arrow_rect(list, (RECT){0, row * rh, rc.right, (row + 1) * rh}, down);
@@ -104,7 +119,7 @@ static void tool_row_fold_toggle(HWND list, int row)
 
 static void tool_row_drag(HWND list, int from, int to)
 {
-    int rh = MAXI(1, dip(list, 38));
+    int rh = toollist_row_height(list);
     int y0 = from * rh + rh / 2, y1 = to * rh + rh / 2;
     int kick = y0 + (to >= from ? dip(list, 6) : -dip(list, 6));
     SendMessageW(list, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(dip(list, 30), y0));
@@ -205,7 +220,7 @@ static void check_toolbar(void)
           !(disk.toolbar.enabled & (1u << T_ELLIPSE)), "Disabled tool lost its order or enabled state on disk");
 
     /* Canceling a drag with Esc must keep the existing order. */
-    int rh = MAXI(1, dip(list, 38));
+    int rh = toollist_row_height(list);
     SendMessageW(list, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(dip(list, 30), rh / 2));
     SendMessageW(list, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(dip(list, 30), rh / 2 + dip(list, 8)));
     SendMessageW(list, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(dip(list, 30), 2 * rh + rh / 2));
@@ -245,7 +260,7 @@ static void check_toolbar(void)
           !(disk.toolbar.action_enabled & (1u << TB_ACT_SAVE)),
           "Disabled action lost its order or enabled state on disk");
 
-    int arh = MAXI(1, dip(act_list, 38));
+    int arh = toollist_row_height(act_list);
     SendMessageW(act_list, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(dip(act_list, 30), arh / 2));
     SendMessageW(act_list, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(dip(act_list, 30), arh / 2 + dip(act_list, 8)));
     SendMessageW(act_list, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(dip(act_list, 30), 2 * arh + arh / 2));
@@ -463,7 +478,8 @@ static void check_layout(int page, int width)
         GetClassNameW(h, cls, COUNTOF(cls));
         GetWindowTextW(h, text, COUNTOF(text));
         if (!lstrcmpW(cls, L"Static") && *text && GetDlgCtrlID(h) != IDC_INI_PATH &&
-            GetDlgCtrlID(h) != IDC_SAVE_LABEL) {
+            GetDlgCtrlID(h) != IDC_SAVE_LABEL && GetDlgCtrlID(h) != PREF_AGENT_PATH &&
+            GetDlgCtrlID(h) != PREF_TR_URL_RO && GetDlgCtrlID(h) != PREF_TR_ENDPOINT) {
             HDC dc = GetDC(h);
             HGDIOBJ font = SelectObject(dc, (HGDIOBJ)SendMessageW(h, WM_GETFONT, 0, 0));
             RECT fit = {0, 0, r.right - r.left, 0};
@@ -515,15 +531,80 @@ static void render_window(HWND window, const WCHAR *name)
     DeleteDC(dc);
 }
 
-/* The alert is modal: render it from inside its own loop, then answer it. */
+/* The alert is modal: render or auto-confirm it from inside its own loop. */
 static const WCHAR *alert_file;
 static void CALLBACK render_alert(HWND window, UINT message, UINT_PTR id, DWORD time)
 {
     KillTimer(NULL, id);
     HWND shown = FindWindowW(PREF_ALERT_CLASS, NULL);
-    if (shown)
+    if (shown && alert_file)
         render_window(shown, alert_file);
     alert.result = IDOK;
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static bool ctrl_visible(HWND page, int id)
+{
+    HWND c = GetDlgItem(page, id);
+    return c && (GetWindowLongPtrW(c, GWL_STYLE) & WS_VISIBLE) != 0;
+}
+
+static void check_translate(HWND window)
+{
+    select_page(PG_TRANSLATE);
+    HWND p = S.page[PG_TRANSLATE];
+    check(GetDlgItem(p, PREF_TR_LIST) != NULL && GetDlgItem(p, PREF_TR_ADD_CHAT) != NULL &&
+              GetDlgItem(p, PREF_TR_ADD_HTTP) != NULL && GetDlgItem(p, PREF_TR_SRC) != NULL &&
+              GetDlgItem(p, PREF_TR_DST) != NULL && GetDlgItem(p, PREF_TR_KEYS) != NULL,
+          "Translate page missing list, add buttons, language selectors, or shortcut link");
+    check(S.tr_list_count >= 2, "Translate service list missing Google or Offline entry");
+
+    click(PG_TRANSLATE, PREF_TR_ADD_CHAT);
+    check(S.tr_is_draft && S.tr_cur.type == TR_CHAT && ctrl_visible(p, TR_NAME) && ctrl_visible(p, TR_URL) &&
+              ctrl_visible(p, TR_MODEL) && ctrl_visible(p, TR_KEY) && !ctrl_visible(p, TR_HEADER) &&
+              !ctrl_visible(p, TR_OPTIONS),
+          "Add AI service did not reveal expected fields or collapse advanced options");
+    const int widths[] = {360, 620, 900};
+    for (int k = 0; k < COUNTOF(widths); k++)
+        check_layout(PG_TRANSLATE, dip(window, widths[k]));
+
+    choose(PG_TRANSLATE, TR_AUTH, TR_AUTH_HEADER);
+    check(ctrl_visible(p, TR_HEADER), "Header API Key auth did not show header edit");
+    click(PG_TRANSLATE, PREF_TR_ADV_TOGGLE);
+    check(S.tr_adv_open && ctrl_visible(p, TR_OPTIONS), "Advanced options toggle did not reveal JSON editor");
+    for (int k = 0; k < COUNTOF(widths); k++)
+        check_layout(PG_TRANSLATE, dip(window, widths[k]));
+
+    SetDlgItemTextW(p, TR_NAME, L"Test OpenAI");
+    SetDlgItemTextW(p, TR_URL, L"https://api.example.com/v1");
+    SetDlgItemTextW(p, TR_MODEL, L"gpt-4o-mini");
+    SetDlgItemTextW(p, TR_HEADER, L"X-Api-Key");
+    SetDlgItemTextW(p, TR_TIMEOUT, L"30");
+    WCHAR ep[256] = {0};
+    GetDlgItemTextW(p, PREF_TR_ENDPOINT, ep, COUNTOF(ep));
+    check(wcsstr(ep, L"/chat/completions") != NULL, "Endpoint preview did not append /chat/completions");
+
+    click(PG_TRANSLATE, TR_SAVE);
+    check(!S.tr_is_draft && S.tr_cur.id >= 1, "Saving valid AI service failed");
+    int saved_id = S.tr_cur.id;
+    TrService disk = {0};
+    check(tr_load(saved_id, &disk) && !lstrcmpW(disk.name, L"Test OpenAI"),
+          "Saved AI service could not be loaded from translate.ini");
+
+    click(PG_TRANSLATE, TR_DEFAULT);
+    int def_id = -1;
+    WCHAR src[32], dst[32];
+    tr_preferences(&def_id, src, dst, false);
+    check(def_id == saved_id && S.tr_default_id == saved_id, "Setting custom AI service as default did not persist");
+
+    alert_file = NULL;
+    SetTimer(NULL, 0, 30, render_alert);
+    click(PG_TRANSLATE, TR_DELETE);
+    check(!tr_load(saved_id, &disk) && S.tr_cur.id == 0, "Deleting custom service did not remove it cleanly");
+    tr_make_default(p, 0);
+
+    click(PG_TRANSLATE, PREF_TR_KEYS);
+    check(S.active_page == PG_HOTKEYS, "Translate shortcuts link did not jump to Hotkeys");
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
@@ -544,7 +625,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
             static const WCHAR *const names[PG_COUNT] = {
                 [PG_GENERAL] = L"general", [PG_CAPTURE] = L"capture", [PG_TOOLBAR] = L"toolbar", [PG_PIN] = L"pin",
                 [PG_RECORD] = L"record",   [PG_PICKER] = L"picker",   [PG_OCR] = L"ocr",
-                [PG_TRANSLATE] = L"translate", [PG_HOTKEYS] = L"hotkeys", [PG_UPDATE] = L"update",
+                [PG_TRANSLATE] = L"translate", [PG_AGENT] = L"agent", [PG_HOTKEYS] = L"hotkeys",
                 [PG_ABOUT] = L"about"};
             for (int page = 0; page < PG_COUNT; page++) {
                 WCHAR file[64];
@@ -635,6 +716,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
     GetWindowRect(S.viewport, &wr1);
     check(wr1.right - wr1.left == vp0.right - vp0.left, "Restoring preferences window size missed viewport reflow");
     check_toolbar();
+    check_translate(window);
+    select_page(PG_ABOUT);
+    check(GetDlgItem(S.page[PG_ABOUT], IDC_VERSION) != NULL && GetDlgItem(S.page[PG_ABOUT], IDC_PROJECT) != NULL &&
+              GetDlgItem(S.page[PG_ABOUT], IDC_U_VERSION) != NULL && GetDlgItem(S.page[PG_ABOUT], IDC_U_CHECK) != NULL &&
+              GetDlgItem(S.page[PG_ABOUT], IDC_U_AUTO) != NULL,
+          "Merged About page missing version, project, or update controls");
     select_page(PG_CAPTURE);
     HWND privacy_mode = GetDlgItem(S.page[PG_CAPTURE], PREF_PRIVACY_MODE);
     check(SendMessageW(privacy_mode, CB_GETCOUNT, 0, 0) == 2 &&
@@ -687,6 +774,31 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
     check(disk.rec_format == defaults.rec_format && disk.rec_fps == defaults.rec_fps &&
           disk.rec_audio == defaults.rec_audio && disk.theme == THEME_DARK,
           "Recording reset changed other pages or missed recording defaults");
+    select_page(PG_AGENT);
+    check(IsDlgButtonChecked(S.page[PG_AGENT], IDC_CLI_CAPTURE) == BST_CHECKED,
+          "CLI capture switch on AI Agent page should default to on");
+    click(PG_AGENT, IDC_CLI_CAPTURE);
+    config_load(&disk);
+    check(!disk.cli_capture, "AI Agent CLI capture switch did not persist to INI");
+    click(PG_AGENT, IDC_DEFAULTS);
+    config_load(&disk);
+    check(disk.cli_capture && IsDlgButtonChecked(S.page[PG_AGENT], IDC_CLI_CAPTURE) == BST_CHECKED,
+          "AI Agent defaults reset did not restore CLI capture switch");
+    for (int i = 0; i < 6; i++) {
+        click(PG_AGENT, PREF_AG_SKILL_BASE + i);
+        check(IsDlgButtonChecked(S.page[PG_AGENT], PREF_AG_SKILL_BASE + i) == BST_CHECKED &&
+              agent_skill_installed(i), "Toggling AI Agent skill switch did not install SKILL.md");
+    }
+    click(PG_AGENT, PREF_AG_SKILL_BASE + 2);
+    check(IsDlgButtonChecked(S.page[PG_AGENT], PREF_AG_SKILL_BASE + 2) == BST_UNCHECKED &&
+          !agent_skill_installed(2), "Unchecking AI Agent skill switch did not remove SKILL.md");
+    click(PG_AGENT, PREF_AGENT_INSTALL_ALL);
+    for (int i = 0; i < 6; i++) {
+        check(IsDlgButtonChecked(S.page[PG_AGENT], PREF_AG_SKILL_BASE + i) == BST_CHECKED &&
+              agent_skill_installed(i), "Install all did not install every Agent Skill");
+        click(PG_AGENT, PREF_AG_SKILL_BASE + i);
+        check(!agent_skill_installed(i), "Agent skill cleanup toggle failed");
+    }
     select_page(PG_HOTKEYS);
     SCROLLINFO info;
     check(scroll_info(SB_VERT, &info), "Hotkeys page has no vertical scrolling");

@@ -29,6 +29,7 @@ void ov_leave(void);        /* the capture itself: asks when a selection is made
 bool leave_ok(HWND owner);  /* the question alone, above owner; true: leave */
 bool size_ask(RECT *r);     /* the selection's position and size typed in; true: r is the new selection */
 void color_hex_set(int on); /* main.c: keep the picker's HEX / RGB choice */
+int pick_picked(uint32_t rgb, int sx, int sy); /* main.c: non-zero if `pick --wait` handled it and picker should close */
 /* main.c: a capture was copied or pinned and is off the screen. While the settings say "also save",
  * its picture goes into a file too. x, y: the middle of where it was on the screen. */
 void also_save(const uint32_t *px, int w, int h, int x, int y);
@@ -49,6 +50,7 @@ bool capture_saved(const WCHAR *path, const uint32_t *px, int stride, int w, int
  * right after: its selection becomes the region that grows as the user scrolls. */
 void long_begin(void);
 void long_cancel(void);
+int scroll_cli_main(int argc, WCHAR **argv);
 
 /* scroll_edit.c: scrollable annotation window for a finished long screenshot. */
 bool scroll_edit_open(uint32_t *canvas, int w, int h, POINT center, HWND daemon);

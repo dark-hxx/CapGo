@@ -120,6 +120,7 @@ void config_defaults(Config *c)
     c->pin_text = true;
     c->auto_update = true;
     c->exit_ask = true;
+    c->cli_capture = true;
     c->color_hex = true;
     c->cross_color = 0x00D6F5;
     c->detect = DETECT_ELEMENTS;
@@ -468,6 +469,7 @@ bool config_load(Config *c)
     c->pin_text = GetPrivateProfileIntW(L"CapGo", L"pin_text", 1, path) != 0;
     c->auto_update = GetPrivateProfileIntW(L"CapGo", L"auto_update", 1, path) != 0;
     c->exit_ask = GetPrivateProfileIntW(L"CapGo", L"exit_ask", 1, path) != 0;
+    c->cli_capture = GetPrivateProfileIntW(L"CapGo", L"cli_capture", 1, path) != 0;
     c->also_save = GetPrivateProfileIntW(L"CapGo", L"also_save", 0, path) != 0;
     c->color_hex = GetPrivateProfileIntW(L"CapGo", L"color_hex", 1, path) != 0;
     GetPrivateProfileStringW(L"CapGo", L"cross_color", L"00D6F5", v, COUNTOF(v), path);
@@ -546,9 +548,9 @@ bool config_save(const Config *c)
     WCHAR cross[16];
     wsprintfW(cross, L"%06X", (unsigned)c->cross_color);
     str_addf(&s,
-             L"exit_ask=%d\r\ntheme=%s\r\ndetect=%s\r\nalso_save=%d\r\ncolor_hex=%d\r\ncross_color=%s\r\n"
+             L"exit_ask=%d\r\ncli_capture=%d\r\ntheme=%s\r\ndetect=%s\r\nalso_save=%d\r\ncolor_hex=%d\r\ncross_color=%s\r\n"
              L"file_name=%s\r\napp_name=%d\r\napp_title=%d\r\nopen_capture=%d\r\ndebug_log=%d\r\nsave_dir=",
-             c->exit_ask ? 1 : 0, kThemes[c->theme], kDetects[c->detect], c->also_save ? 1 : 0, c->color_hex ? 1 : 0,
+             c->exit_ask ? 1 : 0, c->cli_capture ? 1 : 0, kThemes[c->theme], kDetects[c->detect], c->also_save ? 1 : 0, c->color_hex ? 1 : 0,
              cross, kNames[c->name], c->app_name ? 1 : 0, c->app_title ? 1 : 0, c->open_capture ? 1 : 0,
              c->debug_log ? 1 : 0);
     str_add(&s, c->save_dir); /* by itself: str_addf stops at 1024 characters */

@@ -52,22 +52,39 @@ bool ipc_close(HWND w)
 
 /* The answer comes when the capture is over: messages are handled until it does, or until CapGo is gone. Its
  * process is waited for when it may be, else its window is looked for each second. */
-static int ipc_wait(HWND daemon, DWORD pid)
+static int ipc_wait(HWND daemon, DWORD pid, DWORD timeout_ms)
 {
     HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid);
     MSG m;
+    DWORD deadline = timeout_ms ? GetTickCount() + timeout_ms : 0;
+    bool timed_out = false;
     g_pending = true;
     while (!g_done && IsWindow(daemon)) {
-        DWORD w = MsgWaitForMultipleObjects(p ? 1 : 0, &p, FALSE, p ? INFINITE : 1000, QS_ALLINPUT);
+        DWORD wait_ms = p ? INFINITE : 1000;
+        if (timeout_ms) {
+            LONG rem = (LONG)(deadline - GetTickCount());
+            if (rem <= 0) {
+                timed_out = true;
+                break;
+            }
+            wait_ms = p ? (DWORD)rem : MINI((DWORD)rem, 1000u);
+        }
+        DWORD w = MsgWaitForMultipleObjects(p ? 1 : 0, &p, FALSE, wait_ms, QS_ALLINPUT);
         while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&m);
         if (p && w == WAIT_OBJECT_0)
             break;
+        if (w == WAIT_TIMEOUT && timeout_ms && (LONG)(deadline - GetTickCount()) <= 0) {
+            timed_out = true;
+            break;
+        }
     }
     g_pending = false;
     if (p)
         CloseHandle(p);
-    return g_done ? g_done - 1 : -2;
+    if (g_done)
+        return g_done - 1;
+    return timed_out ? -3 : -2;
 }
 
 int ipc_call(HWND daemon, int argc, WCHAR **argv, Str *reply)
@@ -97,14 +114,31 @@ int ipc_call(HWND daemon, int argc, WCHAR **argv, Str *reply)
     GetWindowThreadProcessId(daemon, &pid);
     AllowSetForegroundWindow(pid); /* so the capture overlay may take focus */
     bool wait = false; /* an answer is waited for only when the command asked for one */
-    for (int i = 0; i < argc; i++)
-        wait |= arg_eq(argv[i], L"--wait");
+    DWORD timeout_ms = 0;
+    for (int i = 0; i < argc; i++) {
+        if (arg_eq(argv[i], L"--wait")) {
+            wait = true;
+        } else if (arg_eq(argv[i], L"--timeout") && i + 1 < argc) {
+            const WCHAR *s = argv[++i];
+            unsigned long v = 0;
+            bool ok_num = *s != 0;
+            for (; *s; s++) {
+                if (*s < L'0' || *s > L'9' || v > 3600) {
+                    ok_num = false;
+                    break;
+                }
+                v = v * 10 + (unsigned long)(*s - L'0');
+            }
+            if (ok_num && v >= 1 && v <= 3600)
+                timeout_ms = (DWORD)(v * 1000);
+        }
+    }
     g_reply = reply;
     g_done = 0;
     DWORD_PTR res = 0;
     LRESULT ok = SendMessageTimeoutW(daemon, WM_COPYDATA, (WPARAM)rw, (LPARAM)&cd, SMTO_ABORTIFHUNG, 60000, &res);
     int code = !ok || res < IPC_BASE || res > IPC_BASE + (wait && rw ? 256 : 255) ? -1
-               : res < IPC_PENDING ? (int)(res - IPC_BASE) : ipc_wait(daemon, pid);
+               : res < IPC_PENDING ? (int)(res - IPC_BASE) : ipc_wait(daemon, pid, timeout_ms);
     g_reply = NULL;
     if (rw)
         DestroyWindow(rw);

@@ -31,7 +31,7 @@ CapGo 面向 Windows 10/11 x64，使用 C11 和 x86-64 汇编，直接调用 Win
 | 图片与贴图 | `image.S` / `image.h`：图片编解码、剪贴板、保存对话框；`image_clip.c`：剪贴板 PNG 内存编码；`pin.c`：贴图窗口 |
 | 扩展工具 | `scroll.c`：滚动拼接长截图；`ruler.c` / `ruler_win.c`：测量、边缘刻度尺和十字线 |
 | OCR | `ocr.c`：本地推理；`ocr_ui.c`：交互；`ocr_table.c`：表格输出；`privacy.c`：微信、QQ 聊天头像、群昵称和敏感文本区域识别。隐私截图由 OCR 辅助进程返回当前选区的矩形，覆盖层将其加入马赛克标注与撤销历史；`ocr_get.c`：模块下载、校验和解包；`ort.h`：所需 ONNX Runtime C 接口声明 |
-| 翻译 | `translate.c` / `translate.h`：在线请求与适配器；`translate_config.c`：服务配置、DPAPI 凭据；`translate_ui.c`：辅助进程内的文本对照窗口及服务管理；`translate_cli.c`：控制台翻译、UTF-8 输入及图片 OCR 辅助进程；`translate_picture.c`：OCR 快照、译图排版与预览；`line2para.c` / `line2para_style.inc`：原图与 OCR 行框的本地段落分组；`translate_offline.c`：可选原生引擎的下载、校验和子进程推理 |
+| 翻译 | `translate.c` / `translate.h`：在线请求与适配器；`translate_config.c`：服务配置、DPAPI 凭据；`translate_ui.c`：辅助进程内的文本对照窗口（服务管理复用 `settings_translate_manage`）；`translate_cli.c`：控制台翻译、UTF-8 输入及图片 OCR 辅助进程；`translate_picture.c`：OCR 快照、译图排版与预览；`line2para.c` / `line2para_style.inc`：原图与 OCR 行框的本地段落分组；`translate_offline.c`：可选原生引擎的下载、校验和子进程推理 |
 | 模块校验 | `module_archive.c` / `module_archive.h`：OCR 与离线翻译共用的 SHA-256、受限 DEFLATE 解码；离线版本清单在 `translate_engine.inc`、`translate_models.inc` |
 | 网络与 JSON | `http.c` / `http.h`：按需加载 WinHTTP，供更新、下载和翻译使用；翻译请求异步取消、限制响应体并禁止自动重定向；`json.c` / `json.h`：受限 JSON 解析、JSON Pointer 和模板字符串替换 |
 | 录屏 | `rec.c`：区域准备、倒计时及控制界面；`rec_av.c`：DXGI/GDI 捕获、MP4/GIF 编码、可选 WASAPI 音频及光标/点击效果 |

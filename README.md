@@ -29,6 +29,7 @@
 - **贴图与长截图**：把图片或文字钉在桌面，滚动拼接长图；另有取色器、屏幕标尺与十字线。
 - **OCR 与翻译**：可选本地文字 / 表格识别和隐私遮挡，支持在线文本 / 图片翻译与可选离线翻译。
 - **录屏与自定义**：录制 MP4 / GIF，支持暂停、音频与光标设置；提供主题、快捷键、带实时预览的独立工具栏设置页和命令行。
+- **AI Agent 与 CLI 集成**：`CapGo.com` 提供显示器/窗口枚举、精准窗口与临时截图、自动滚动长截图、隐私自动打码、批量图像标注文字、MP4/GIF 录制、无头本地 OCR（含坐标框）、剪贴板读写与贴图管理；设置内置独立 **AI Agent** 页一键配置 `PATH` 与 Skill（支持 `.agents`、Claude Code、Cursor、Antigravity、Codex、Grok），也提供标准 [Agent Skill](skills/capgo/SKILL.md)。
 
 使用 C11、x86-64 汇编和 Windows 原生接口，不依赖 C 运行库。OCR、模型与离线翻译按需安装，不影响基础截图。
 
@@ -36,7 +37,7 @@
 
 发布后可从 [Releases](https://github.com/dark-hxx/CapGo/releases) 获取安装版或便携版。启动后驻留系统托盘，按 **F1** 截图、**F3** 贴图；**F4** 截图识字（需 OCR 模块）。选区内按 **Enter** 复制、**Ctrl+S** 保存、**Ctrl+T** 贴图。
 
-更多功能、快捷键和构建说明见 [功能清单](FEATURES.md)，翻译配置见 [使用说明](docs/translation.md)。
+更多功能、快捷键和构建说明见 [功能清单](FEATURES.md)，翻译配置见 [使用说明](docs/translation.md)，AI Agent 接入见 [Agent 与命令行指南](docs/agent-cli.md)（支持 `npx skills add dark-hxx/CapGo -g` 安装 Skill）。
 
 从源码构建需在 PATH 中准备 MinGW-w64 的 `gcc` 与 `windres`：
 
