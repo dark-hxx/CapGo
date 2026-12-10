@@ -117,6 +117,7 @@ static void tr_init_state(void);
 static void tr_fill_form(HWND page);
 static void tr_apply_theme_edits(void);
 static void tr_test_done(void *job_ptr);
+static void tr_test_feedback(HWND page, const WCHAR *msg);
 static bool tr_handle_command(HWND page, int id, int code, HWND ctl);
 
 /* ---- talking to the background process ------------------------------------ */
@@ -3913,8 +3914,7 @@ static bool tr_read_form(HWND page, TrService *s)
     if (GetDlgItem(page, TR_TIMEOUT))
         s->timeout = (int)GetDlgItemInt(page, TR_TIMEOUT, &valid, FALSE);
     if (!valid || !tr_validate(s)) {
-        tr_set_status(page, T(TR_CONFIG_ERROR));
-        tr_refresh_layout(page);
+        tr_test_feedback(page, T(TR_CONFIG_ERROR));
         return false;
     }
     HWND key_ed = GetDlgItem(page, TR_KEY);
@@ -3930,8 +3930,7 @@ static bool tr_read_form(HWND page, TrService *s)
         SecureZeroMemory(key, (size_t)(lstrlenW(key) + 1) * sizeof(WCHAR));
         mem_free(key);
         if (!ok) {
-            tr_set_status(page, T(TR_KEY_ERROR));
-            tr_refresh_layout(page);
+            tr_test_feedback(page, T(TR_KEY_ERROR));
             return false;
         }
     }
@@ -3962,9 +3961,7 @@ static void tr_test_start(HWND page)
 {
     if (S.tr_testing) {
         tr_test_cancel_now();
-        tr_set_status(page, T(TR_CANCELLED));
-        SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
-        tr_refresh_layout(page);
+        tr_test_feedback(page, T(TR_CANCELLED));
         return;
     }
     TrTestJob *j = mem_alloc(sizeof *j);
@@ -3990,16 +3987,13 @@ static void tr_test_start(HWND page)
         CloseHandle(dup);
         CloseHandle(j->cancel);
         mem_free(j);
-        tr_set_status(page, T(TR_NETWORK));
-        tr_refresh_layout(page);
+        tr_test_feedback(page, T(TR_NETWORK));
         return;
     }
     CloseHandle(t);
     S.tr_test_cancel = dup;
     S.tr_testing = true;
-    tr_set_status(page, T(TR_WORKING));
-    SetDlgItemTextW(page, TR_TEST, T(TR_CANCEL));
-    tr_refresh_layout(page);
+    tr_test_feedback(page, T(TR_WORKING));
 }
 
 static void tr_test_done(void *job_ptr)
@@ -4029,10 +4023,7 @@ static void tr_test_done(void *job_ptr)
                 str_addf(&status, L" (%u)", j->result.error);
         }
         HWND page = S.page[PG_TRANSLATE];
-        tr_set_status(page, status.p ? status.p : L"");
-        if (page)
-            SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
-        tr_refresh_layout(page);
+        tr_test_feedback(page, status.p ? status.p : L"");
         str_free(&status);
     }
     str_free(&j->result.text);
@@ -4090,9 +4081,7 @@ static bool tr_handle_command(HWND page, int id, int code, HWND ctl)
                               id == TR_KEY || id == TR_TIMEOUT || id == TR_OPTIONS)) {
         if (S.tr_testing) {
             tr_test_cancel_now();
-            SetDlgItemTextW(page, TR_TEST, T(TR_TEST_LABEL));
-            tr_set_status(page, T(TR_TEST_HINT));
-            tr_refresh_layout(page);
+            tr_test_feedback(page, T(TR_TEST_HINT));
         }
         if (id == TR_NAME) {
             GetDlgItemTextW(page, TR_NAME, S.tr_cur.name, COUNTOF(S.tr_cur.name));
@@ -4569,6 +4558,22 @@ static LRESULT CALLBACK trlist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 }
 
 #include "preferences_pages.inc"
+
+static void tr_test_feedback(HWND page, const WCHAR *msg)
+{
+    tr_set_status(page, msg);
+    if (!page) return;
+    SetDlgItemTextW(page, TR_TEST, S.tr_testing ? T(TR_CANCEL) : T(TR_TEST_LABEL));
+
+    /* Normally only these two captions change. Reflow only if a wrapped
+     * result needs more room than the status control already has. */
+    RECT rc;
+    if (GetClientRect(GetDlgItem(page, PREF_TR_STATUS), &rc)) {
+        Flow flow = {.page = page};
+        if (measured(&flow, S.tr_status, rc.right, style.body) + 1 > rc.bottom)
+            tr_refresh_layout(page);
+    }
+}
 
 static void populate_page(int i);
 static int rail_width(HWND h, int width)

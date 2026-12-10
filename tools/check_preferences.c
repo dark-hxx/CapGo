@@ -17,7 +17,21 @@ static bool agent_home_dir(WCHAR *out, int cap)
     CreateDirectoryW(out, NULL);
     return true;
 }
+#include "../src/translate.h"
+static bool mock_translation;
+static void preferences_test_run(const TrService *s, const WCHAR *text, const WCHAR *source, const WCHAR *target,
+                                 HANDLE cancel, TrResult *result)
+{
+    if (!mock_translation) {
+        tr_run(s, text, source, target, cancel, result);
+        return;
+    }
+    result->code = TR_OK;
+    str_add(&result->text, L"Hello!");
+}
+#define tr_run preferences_test_run
 #include "../src/settings.c"
+#undef tr_run
 
 static HWND test_daemon;
 HWND preferences_test_daemon(void) { return test_daemon; }
@@ -564,6 +578,27 @@ static void check_translate(HWND window)
     if (index_row >= 0) {
         tr_select_row(p, index_row);
         check(ctrl_visible(p, TR_DEFAULT) && !ctrl_visible(p, TR_SAVE), "Index should be a built-in service");
+        HWND test = GetDlgItem(p, TR_TEST), languages = GetDlgItem(p, PREF_TR_SRC);
+        SetFocus(test);
+        int pos = S.scroll[SB_VERT];
+        RECT button, below, current;
+        GetWindowRect(test, &button);
+        GetWindowRect(languages, &below);
+        mock_translation = true;
+        click(PG_TRANSLATE, TR_TEST);
+        check(S.tr_testing && !lstrcmpW(S.tr_status, T(TR_WORKING)), "Test service did not enter working state");
+        GetWindowRect(test, &current);
+        check(EqualRect(&button, &current) && GetFocus() == test, "Test button moved or lost focus on start");
+        DWORD began = GetTickCount();
+        while (S.tr_testing && GetTickCount() - began < 2000) {
+            pump();
+            Sleep(1);
+        }
+        mock_translation = false;
+        GetWindowRect(languages, &current);
+        check(!S.tr_testing && wcsstr(S.tr_status, L"Hello!") && EqualRect(&below, &current) &&
+                  S.scroll[SB_VERT] == pos && GetFocus() == test,
+              "Test result moved the controls, focus, or scroll position");
     }
     tr_defaults(&S.tr_cur, TR_YOUDAO);
     S.tr_is_draft = true;

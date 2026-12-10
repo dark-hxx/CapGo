@@ -469,6 +469,12 @@ static void line_buttons_row(Flow *f, const int *ids, const WCHAR *const *labels
     for (int i = 0; i < count; i++) {
         bw[i] = action_width(f, labels[i]);
         bh[i] = button_height(f, labels[i], bw[i]);
+        if (ids[i] == TR_TEST) {
+            int idle = action_width(f, T(TR_TEST_LABEL)), busy = action_width(f, T(TR_CANCEL));
+            bw[i] = MAXI(idle, busy);
+            int idle_h = button_height(f, T(TR_TEST_LABEL), bw[i]), busy_h = button_height(f, T(TR_CANCEL), bw[i]);
+            bh[i] = MAXI(idle_h, busy_h);
+        }
         total_bw += bw[i] + (i ? gap : 0);
         max_bh = MAXI(max_bh, bh[i]);
     }
@@ -752,7 +758,7 @@ static int compose_page(int which, int width, bool create)
             PREF_TR_ENDPOINT, PREF_TR_LBL_MODEL, TR_MODEL, PREF_TR_LBL_AUTH, TR_AUTH, PREF_TR_LBL_HEADER, TR_HEADER,
             PREF_TR_LBL_KEY, TR_KEY, PREF_TR_KEY_STATE, TR_CLEAR_KEY, PREF_TR_LBL_TIMEOUT, TR_TIMEOUT,
             PREF_TR_ADV_TOGGLE, PREF_TR_OPT_HINT, TR_OPTIONS, PREF_TR_NOTICE,
-            TR_SAVE, TR_DEFAULT, TR_TEST, TR_DUPLICATE, TR_DELETE, PREF_TR_STATUS,
+            TR_SAVE, TR_DEFAULT, TR_DUPLICATE, TR_DELETE,
             PREF_TR_LBL_SRC, PREF_TR_SRC, PREF_TR_LBL_DST, PREF_TR_DST, PREF_TR_KEYS,
         };
         for (int i = 0; i < COUNTOF(tr_all_ids); i++) {
@@ -887,7 +893,7 @@ static int compose_page(int which, int width, bool create)
             line_buttons_row(f, ids, lbls, looks, n, 0, NULL);
         }
         card_close(f);
-        footnote(f, PREF_TR_STATUS, 0);
+        footnote(f, PREF_TR_STATUS, 48);
 
         if (!S.tr_modal) {
             head(f, T(TR_LANG_HEAD));
