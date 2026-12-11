@@ -18,6 +18,8 @@ static const int global_labels[HK_COUNT] = {
 typedef struct {
     RECT r;
     int id;
+    int icon;      /* 0 = none, else (IC_* + 1) leading icon inside well */
+    bool readonly; /* read-only display well */
 } DeckWell;
 static struct {
     int cards, lines, wells;
@@ -116,6 +118,8 @@ static HWND widget(Flow *f, int id, int kind, const WCHAR *text, int x, int y, i
                 S.subclass(h, pref_button_proc, 2, 0);
             if (kind == ROW_PROGRESS)
                 S.subclass(h, pref_progress_proc, 5, 0);
+            if (kind == ROW_EDIT || kind == ROW_EDIT_PASS || kind == ROW_EDIT_MULTI)
+                S.subclass(h, pref_edit_proc, 6, (id == IDC_SAVE_DIR || id == IDC_REC_DIR) ? 1 : 0);
         }
         if (kind == ROW_EDIT || kind == ROW_EDIT_PASS || kind == ROW_EDIT_MULTI) {
             int limit = id == PREF_APPS_EDIT ? 255
@@ -233,14 +237,6 @@ static HWND text_at(Flow *f, int id, int kind, const WCHAR *text, int x, int w, 
     int top = y + MAXI(pad, (h - lines) / 2);
     return widget(f, id, kind, text, x, top, w, MAXI(lines + 1, y + h - pad - top));
 }
-static void line_text(Flow *f, int id, const WCHAR *text, int minimum, int tint)
-{
-    HWND p = f->page;
-    int y = row(f), lines = measured(f, text, f->w, style.body);
-    int h = MAXI(dip(p, minimum), lines + dip(p, 20));
-    look(text_at(f, id ? id : P_HEADING + f->serial++, ROW_TEXT, text, f->x, f->w, y, h, lines), tint);
-    f->y += h;
-}
 /* Measure the same localized label and font we paint. Keep a separate hit target for
  * the help icon so requesting help cannot change the setting. */
 static void line_text_help(Flow *f, int id, const WCHAR *text, int minimum, int hint)
@@ -351,29 +347,112 @@ static void line_buttons(Flow *f, int first, const WCHAR *one, int second, const
         sync_text(widget(f, second, ROW_ACTION, two, f->x + a + gap, y + (h - bh) / 2, b, bh), two);
     f->y += h;
 }
-/* A text field in a rounded well, with its apply (and change) buttons beside it. */
-static void line_path(Flow *f, int field, int apply, int browse)
+/* Exact single-line height of style.body for pixel-aligned centering in wells. */
+static int body_line_height(Flow *f)
+{
+    TEXTMETRICW tm = {0};
+    HGDIOBJ old = SelectObject(f->measure_dc, style.body);
+    bool ok = GetTextMetricsW(f->measure_dc, &tm);
+    SelectObject(f->measure_dc, old);
+    return ok && tm.tmHeight > 0 ? tm.tmHeight : dip(f->page, 18);
+}
+/* Unified storage-location picker: recessed rounded path well with leading icon,
+ * middle-ellipsized display / inline editing, primary action button and Open-Folder icon button. */
+typedef struct {
+    int field_id;       /* active path control ID (Edit when editable, Static when read-only) */
+    int alt_id;         /* optional hidden counterpart ID (for Follow/Custom toggle), or 0 */
+    int icon;           /* leading icon inside well (e.g. IC_FOLDER_CLOSED, IC_FILE) */
+    bool editable;      /* true -> ROW_EDIT, false -> ROW_TEXT (SS_PATHELLIPSIS) */
+    const WCHAR *text;  /* display text for read-only Static */
+    int primary_id;     /* primary trailing text button ID (e.g. IDC_SAVE_PICK, IDC_OPEN_INI) */
+    const WCHAR *primary_label;
+    int open_id;        /* trailing Open-Folder icon button ID (e.g. IDC_OPEN_DIR, PREF_SAVE_OPEN) */
+} PrefLocation;
+static void line_location(Flow *f, const PrefLocation *loc)
 {
     HWND p = f->page;
-    int g = dip(p, 8), bh = dip(p, 28), h = dip(p, 46), y = row(f);
-    int a = action_width(f, T(P_APPLY)), b = browse ? action_width(f, T(C_CHANGE)) : 0;
-    int buttons = a + (browse ? b + g : 0);
-    bool stacked = f->w < buttons + g + dip(p, 140);
-    int input = stacked ? f->w : f->w - buttons - g, line = dip(p, 20);
+    int g = dip(p, 8), bg = dip(p, 6), ch = dip(p, 34), h = dip(p, 52), y = row(f);
+    int pw = loc->primary_id ? action_width(f, loc->primary_label) : 0;
+    int ow = loc->open_id ? ch : 0;
+    int buttons = pw + (ow ? (pw ? bg : 0) + ow : 0);
+    bool stacked = buttons > 0 && f->w < buttons + g + dip(p, 160);
+    int well_w = stacked ? f->w : MAXI(1, f->w - (buttons ? buttons + g : 0));
+    int well_y = y + (h - ch) / 2;
     if (deck[f->which].wells < DECK_WELLS)
         deck[f->which].well[deck[f->which].wells++] =
-            (DeckWell){{f->x, y + (h - bh) / 2, f->x + input, y + (h + bh) / 2}, field};
-    widget(f, field, ROW_EDIT, NULL, f->x + dip(p, 9), y + (h - line) / 2, MAXI(1, input - dip(p, 18)), line);
-    int x = f->x + input + g;
-    if (stacked) {
-        f->y += h;
-        y = f->y;
-        h = bh + dip(p, 12);
-        x = f->x;
+            (DeckWell){{f->x, well_y, f->x + well_w, well_y + ch}, loc->field_id, loc->icon + 1, !loc->editable};
+    int icon_pad = dip(p, 32), right_pad = dip(p, 10);
+    int inner_x = f->x + icon_pad, inner_w = MAXI(1, well_w - icon_pad - right_pad);
+    int th = body_line_height(f);
+    int edit_h = MINI(ch - dip(p, 4), th + dip(p, 2));
+    int text_y = well_y + (ch - th) / 2, edit_y = well_y + (ch - edit_h) / 2;
+
+    if (loc->editable) {
+        HWND ed = widget(f, loc->field_id, ROW_EDIT, NULL, inner_x, edit_y, inner_w, edit_h);
+        if (ed)
+            ShowWindow(ed, SW_SHOW);
+        if (loc->alt_id) {
+            HWND ro = widget(f, loc->alt_id, ROW_TEXT, loc->text, inner_x, text_y, inner_w, th);
+            look(ro, LOOK_WELL_MUTED);
+            if (ro)
+                ShowWindow(ro, SW_HIDE);
+        }
+    } else {
+        HWND ro = widget(f, loc->field_id, ROW_TEXT, loc->text, inner_x, text_y, inner_w, th);
+        look(ro, loc->alt_id ? LOOK_WELL_MUTED : LOOK_WELL_TEXT);
+        if (ro)
+            ShowWindow(ro, SW_SHOW);
+        if (loc->alt_id) {
+            HWND ed = widget(f, loc->alt_id, ROW_EDIT, NULL, inner_x, edit_y, inner_w, edit_h);
+            if (ed)
+                ShowWindow(ed, SW_HIDE);
+        }
     }
-    widget(f, apply, ROW_ACTION, T(P_APPLY), x, y + (h - bh) / 2, a, bh);
-    if (browse)
-        widget(f, browse, ROW_ACTION, T(C_CHANGE), x + a + g, y + (h - bh) / 2, b, bh);
+
+    int bx = f->x + well_w + g, by = well_y;
+    if (stacked) {
+        by = well_y + ch + dip(p, 8);
+        bx = f->x;
+        h = (by - y) + ch + dip(p, 9);
+    }
+    if (loc->primary_id) {
+        HWND pb = widget(f, loc->primary_id, ROW_ACTION, loc->primary_label, bx, by, pw, ch);
+        look(pb, LOOK_PLAIN);
+        sync_text(pb, loc->primary_label);
+        bx += pw + bg;
+    }
+    if (loc->open_id) {
+        HWND ob = widget(f, loc->open_id, ROW_ACTION, T(G_OPEN_DIR), bx, by, ow, ch);
+        look(ob, LOOK_ICON);
+        if (ob) {
+            SetPropW(ob, kRowIcon, (HANDLE)(INT_PTR)(IC_FOLDER + 1));
+            sync_text(ob, T(G_OPEN_DIR));
+        }
+    }
+    f->y += h;
+}
+/* A text field in a rounded well, with its Apply button beside it. */
+static void line_input_apply(Flow *f, int field, int apply)
+{
+    HWND p = f->page;
+    int g = dip(p, 8), ch = dip(p, 34), h = dip(p, 52), y = row(f);
+    int a = action_width(f, T(P_APPLY));
+    bool stacked = f->w < a + g + dip(p, 140);
+    int input = stacked ? f->w : MAXI(1, f->w - a - g);
+    int well_y = y + (h - ch) / 2;
+    int th = body_line_height(f), edit_h = MINI(ch - dip(p, 4), th + dip(p, 2));
+    if (deck[f->which].wells < DECK_WELLS)
+        deck[f->which].well[deck[f->which].wells++] =
+            (DeckWell){{f->x, well_y, f->x + input, well_y + ch}, field, 0, false};
+    widget(f, field, ROW_EDIT, NULL, f->x + dip(p, 10), well_y + (ch - edit_h) / 2,
+           MAXI(1, input - dip(p, 20)), edit_h);
+    int bx = f->x + input + g, by = well_y;
+    if (stacked) {
+        by = well_y + ch + dip(p, 8);
+        bx = f->x;
+        h = (by - y) + ch + dip(p, 9);
+    }
+    widget(f, apply, ROW_ACTION, T(P_APPLY), bx, by, a, ch);
     f->y += h;
 }
 static void line_progress(Flow *f, int id)
@@ -450,7 +529,7 @@ static void line_edit_well(Flow *f, int label_id, const WCHAR *label, int edit_i
     }
     int wx = f->x + f->w - field, wy = y + (h - control) / 2;
     if (deck[f->which].wells < DECK_WELLS)
-        deck[f->which].well[deck[f->which].wells++] = (DeckWell){{wx, wy, wx + field, wy + control}, edit_id};
+        deck[f->which].well[deck[f->which].wells++] = (DeckWell){{wx, wy, wx + field, wy + control}, edit_id, 0, false};
     HWND ed = widget(f, edit_id, edit_kind, NULL, wx + dip(p, 9), y + (h - line) / 2, MAXI(1, field - dip(p, 18)), line);
     if (ed)
         ShowWindow(ed, SW_SHOW);
@@ -462,7 +541,7 @@ static void line_multi_well(Flow *f, int edit_id, int height_dip)
     int y = row(f), pad = dip(p, 8), wh = dip(p, height_dip), h = wh + dip(p, 16);
     int wy = y + dip(p, 8);
     if (deck[f->which].wells < DECK_WELLS)
-        deck[f->which].well[deck[f->which].wells++] = (DeckWell){{f->x, wy, f->x + f->w, wy + wh}, edit_id};
+        deck[f->which].well[deck[f->which].wells++] = (DeckWell){{f->x, wy, f->x + f->w, wy + wh}, edit_id, 0, false};
     HWND ed = widget(f, edit_id, ROW_EDIT_MULTI, NULL, f->x + pad, wy + pad, MAXI(1, f->w - 2 * pad),
                      MAXI(1, wh - 2 * pad));
     if (ed)
@@ -656,8 +735,10 @@ static int compose_page(int which, int width, bool create)
         card_close(f);
         head(f, T(G_INI_GROUP));
         card_open(f);
-        line_text(f, IDC_INI_PATH, S.ini_path, 44, LOOK_MUTED);
-        line_buttons(f, IDC_OPEN_DIR, T(G_OPEN_DIR), IDC_OPEN_INI, T(G_OPEN_INI));
+        line_location(f, &(PrefLocation){
+            .field_id = IDC_INI_PATH, .icon = IC_FILE, .editable = false, .text = S.ini_path,
+            .primary_id = IDC_OPEN_INI, .primary_label = T(G_OPEN_INI), .open_id = IDC_OPEN_DIR,
+        });
         line_switch(f, IDC_DEBUG_LOG, T(G_DEBUG_LOG), S_G_DEBUG_LOG_NOTE);
         line_link(f, IDC_OPEN_LOG, T(G_OPEN_LOG));
         card_close(f);
@@ -665,7 +746,10 @@ static int compose_page(int which, int width, bool create)
     case PG_CAPTURE:
         head(f, T(C_SAVE_DIR));
         card_open(f);
-        line_path(f, IDC_SAVE_DIR, PREF_SCREEN_APPLY, IDC_SAVE_PICK);
+        line_location(f, &(PrefLocation){
+            .field_id = IDC_SAVE_DIR, .icon = IC_FOLDER_CLOSED, .editable = true,
+            .primary_id = IDC_SAVE_PICK, .primary_label = T(C_CHANGE), .open_id = PREF_SAVE_OPEN,
+        });
         line_switch(f, IDC_ALSO_SAVE, T(C_ALSO_SAVE), 0);
         card_close(f);
         head(f, T(C_FILES_GROUP));
@@ -739,16 +823,13 @@ static int compose_page(int which, int width, bool create)
         head(f, T(C_REC_DIR));
         card_open(f);
         line_radio(f, PREF_FOLLOW, T(P_FOLLOW));
-        line_text(f, IDC_SAVE_LABEL, S.shared_path, 36, LOOK_MUTED);
         line_radio(f, PREF_CUSTOM, T(P_CUSTOM));
-        int y = f->y, rows = f->rows, lines = deck[which].lines, wells = deck[which].wells;
-        line_path(f, IDC_REC_DIR, PREF_REC_APPLY, IDC_REC_PICK);
-        if (!S.custom) { /* placed, but hidden and taking no room */
-            f->y = y;
-            f->rows = rows;
-            deck[which].lines = lines;
-            deck[which].wells = wells;
-        }
+        line_location(f, &(PrefLocation){
+            .field_id = S.custom ? IDC_REC_DIR : IDC_SAVE_LABEL,
+            .alt_id = S.custom ? IDC_SAVE_LABEL : IDC_REC_DIR,
+            .icon = IC_FOLDER_CLOSED, .editable = S.custom, .text = S.shared_path,
+            .primary_id = IDC_REC_PICK, .primary_label = T(C_CHANGE), .open_id = PREF_REC_OPEN,
+        });
         card_close(f);
         card_open(f);
         line_pair_text(f, P_FORMAT_LABEL, T(P_RECORD_FORMAT), PREF_REC_FORMAT, ROW_COMBO);
@@ -784,7 +865,7 @@ static int compose_page(int which, int width, bool create)
         card_close(f);
         head_help(f, T(H_APPS), S_P_APPS_HINT);
         card_open(f);
-        line_path(f, PREF_APPS_EDIT, PREF_APPS_APPLY, 0);
+        line_input_apply(f, PREF_APPS_EDIT, PREF_APPS_APPLY);
         card_close(f);
         break;
     case PG_TRANSLATE: {
@@ -1109,13 +1190,33 @@ static void paint_deck(HWND page, HDC dc)
             px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, 0.f, style.hairline);
     }
     for (int k = 0; k < deck[which].wells; k++) {
-        RECT l = deck[which].well[k].r;
-        HWND eh = GetDlgItem(page, deck[which].well[k].id);
+        const DeckWell *dw = &deck[which].well[k];
+        RECT l = dw->r;
+        HWND eh = GetDlgItem(page, dw->id);
         if (!IntersectRect(&r, &l, &clip) || !eh || !IsWindowVisible(eh))
             continue;
-        px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, well,
-                 style.high ? style.ink : style.line);
-        px_round(l.left + 1.f, l.top + 1.f, l.right - 1.f, l.bottom - 1.f, well - 1.f, style.field);
+        bool focused = !dw->readonly && GetFocus() == eh;
+        bool err = !dw->readonly && style.well_error == eh;
+        bool hot = !dw->readonly && style.well_hover == eh;
+        COLORREF fill_c = style.high ? style.paper : style.well;
+        COLORREF border_c = style.high ? style.ink
+                          : err        ? style.danger
+                          : focused    ? (style.dark ? style.sel_accent : style.accent)
+                          : hot        ? tone(style.line, style.ink, style.dark ? 55 : 40)
+                                       : (style.dark ? style.line : tone(style.line, style.ink, 18));
+        px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, well, border_c);
+        float bw = (focused || err) && !style.high ? MAXI(1.5f, dip(page, 15) / 10.f) : 1.f;
+        px_round(l.left + bw, l.top + bw, l.right - bw, l.bottom - bw, MAXI(0.f, well - bw), fill_c);
+        if (dw->icon > 0) {
+            int side = dip(page, 15);
+            int ix = l.left + dip(page, 10);
+            RECT glyph = {ix, l.top, ix + side, l.bottom};
+            COLORREF ic_c = style.high ? style.ink
+                          : err        ? style.danger
+                          : focused    ? style.sel_accent
+                                       : style.muted;
+            pref_icon(glyph, dw->icon - 1, ic_c);
+        }
     }
     RECT icon = deck[which].icon;
     if (!IsRectEmpty(&icon) && IntersectRect(&r, &icon, &clip)) {

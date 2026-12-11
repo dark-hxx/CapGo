@@ -16,7 +16,8 @@ enum {
     SETTINGS_RELEASE_KEYS,
     SETTINGS_TOOLBAR,
     SETTINGS_TOOLBAR_ACTIONS,
-    SETTINGS_TOOLBAR_MORE
+    SETTINGS_TOOLBAR_MORE,
+    SETTINGS_TOOLBAR_KEY
 };
 /* A switch notification carries its control ID and checked state. */
 bool settings_read_toolbar(ToolbarLayout *layout, uint64_t packed);

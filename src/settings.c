@@ -104,7 +104,9 @@ static void hide_tip(void);
 static int pref_alert(const WCHAR *text, bool ask);
 #include "preferences_style.inc"
 static bool apply_toolbar(void);
+static bool apply_toolbar_key(bool actions, int item, bool custom, TbKey key);
 static void refresh_toolbar_ui(void);
+static void toollist_cancel_all(void);
 static void set_toolbar_tab(int tab);
 static int toollist_row_height(HWND h);
 static void layout_pages(void);
@@ -112,6 +114,9 @@ static void select_page(int i);
 static void populate_page(int i);
 static void add_pref_tip(HWND page, int field, const WCHAR *text);
 static void look(HWND h, int value);
+static void invalidate_well(HWND eh);
+static bool well_click_focus(HWND page, POINT pt);
+static LRESULT CALLBACK pref_edit_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data);
 static void tr_test_cancel_now(void);
 static void tr_init_state(void);
 static void tr_fill_form(HWND page);
@@ -155,6 +160,7 @@ static bool save_settings(void)
     /* These values can also change in a pin, picker or recording helper while preferences is open. */
 #define KEEP_EXTERNAL(member) if (S.cfg.member == S.saved.member) S.cfg.member = f.member
     KEEP_EXTERNAL(pin_top);
+    KEEP_EXTERNAL(pin_frame);
     KEEP_EXTERNAL(exit_ask);
     KEEP_EXTERNAL(color_hex);
     KEEP_EXTERNAL(rec_format);
@@ -444,34 +450,146 @@ static LRESULT CALLBACK hk_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, m, wp, lp);
 }
 
-static void show_save_dir(void)
+static void resolve_save_dirs(bool make_save, bool make_rec, WCHAR *dir, WCHAR *rec)
 {
-    WCHAR dir[MAX_PATH], rec[MAX_PATH];
     lstrcpynW(dir, S.cfg.save_dir, MAX_PATH);
     lstrcpynW(rec, S.cfg.save_dir, MAX_PATH);
-    if (!dir[0]) { /* the default folders: shown, made when something is saved */
-        if (!config_default_dir(false, false, dir) || !config_default_dir(true, false, rec))
+    if (!dir[0]) { /* the default folders: shown, made when something is saved or opened */
+        if (!config_default_dir(false, make_save, dir) || !config_default_dir(true, make_rec, rec))
             if (!S.folder || FAILED(S.folder(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, dir)))
                 dir[0] = 0;
         if (!rec[0])
             lstrcpyW(rec, dir);
     }
+}
+
+static void show_save_dir(void)
+{
+    WCHAR dir[MAX_PATH], rec[MAX_PATH];
+    resolve_save_dirs(false, false, dir, rec);
     lstrcpynW(S.shared_path, rec, COUNTOF(S.shared_path));
-    SetDlgItemTextW(S.page[PG_CAPTURE], IDC_SAVE_DIR, dir);
-    SetDlgItemTextW(S.page[PG_RECORD], IDC_SAVE_LABEL, rec);
+    if (S.page[PG_CAPTURE])
+        SetDlgItemTextW(S.page[PG_CAPTURE], IDC_SAVE_DIR, dir);
+    if (S.page[PG_RECORD]) {
+        SetDlgItemTextW(S.page[PG_RECORD], IDC_SAVE_LABEL, rec);
+        if (S.custom && !S.cfg.rec_dir[0])
+            SetDlgItemTextW(S.page[PG_RECORD], IDC_REC_DIR, rec);
+    }
 }
 
 /* the recording location: its own folder, or a note that it follows the one above */
 static void show_rec_dir(void)
 {
     HWND p = S.page[PG_RECORD];
+    if (!p)
+        return;
     CheckRadioButton(p, PREF_FOLLOW, PREF_CUSTOM, S.custom ? PREF_CUSTOM : PREF_FOLLOW);
-    SetDlgItemTextW(p, IDC_REC_DIR, S.cfg.rec_dir);
-    const int fields[] = {IDC_REC_DIR, PREF_REC_APPLY, IDC_REC_PICK};
-    for (int i = 0; i < COUNTOF(fields); i++)
-        ShowWindow(GetDlgItem(p, fields[i]), S.custom ? SW_SHOW : SW_HIDE);
+    SetDlgItemTextW(p, IDC_SAVE_LABEL, S.shared_path);
+    SetDlgItemTextW(p, IDC_REC_DIR, S.cfg.rec_dir[0] ? S.cfg.rec_dir : S.shared_path);
+    ShowWindow(GetDlgItem(p, IDC_SAVE_LABEL), S.custom ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(p, IDC_REC_DIR), S.custom ? SW_SHOW : SW_HIDE);
+    if (style.well_error == GetDlgItem(p, IDC_REC_DIR))
+        style.well_error = NULL;
     S.page_width[PG_RECORD] = 0;
     layout_pages();
+    InvalidateRect(p, NULL, TRUE);
+}
+
+static void location_expected_text(bool record, WCHAR *out, int cap)
+{
+    if (record) {
+        lstrcpynW(out, S.cfg.rec_dir[0] ? S.cfg.rec_dir : S.shared_path, cap);
+        return;
+    }
+    WCHAR dir[MAX_PATH], rec[MAX_PATH];
+    resolve_save_dirs(false, false, dir, rec);
+    lstrcpynW(out, dir, cap);
+}
+
+static void normalize_location_input(WCHAR *path)
+{
+    WCHAR *p = path;
+    while (*p == L' ' || *p == L'\t')
+        p++;
+    int n = lstrlenW(p);
+    while (n > 0 && (p[n - 1] == L' ' || p[n - 1] == L'\t'))
+        p[--n] = 0;
+    if (n >= 2 && p[0] == L'"' && p[n - 1] == L'"') {
+        p[n - 1] = 0;
+        p++;
+        n -= 2;
+        while (*p == L' ' || *p == L'\t') {
+            p++;
+            n--;
+        }
+        while (n > 0 && (p[n - 1] == L' ' || p[n - 1] == L'\t'))
+            p[--n] = 0;
+    }
+    while (n > 3 && (p[n - 1] == L'\\' || p[n - 1] == L'/'))
+        p[--n] = 0;
+    if (p != path)
+        memmove(path, p, (size_t)(n + 1) * sizeof(WCHAR));
+}
+
+static bool commit_location_dir(HWND page, HWND edit, bool revert_on_fail, bool show_error)
+{
+    if (!page || !edit)
+        return false;
+    bool record = GetDlgCtrlID(edit) == IDC_REC_DIR;
+    WCHAR path[MAX_PATH], expected[MAX_PATH];
+    GetDlgItemTextW(page, record ? IDC_REC_DIR : IDC_SAVE_DIR, path, COUNTOF(path));
+    normalize_location_input(path);
+    location_expected_text(record, expected, COUNTOF(expected));
+    if (!lstrcmpW(path, expected)) {
+        if (style.well_error == edit) {
+            style.well_error = NULL;
+            invalidate_well(edit);
+        }
+        SetWindowTextW(edit, expected);
+        return true;
+    }
+    DWORD attr = *path ? GetFileAttributesW(path) : 0;
+    if (*path && (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) ||
+                  !((path[0] == L'\\' && path[1] == L'\\') ||
+                    (path[1] == L':' && (path[2] == L'\\' || path[2] == L'/'))))) {
+        if (revert_on_fail) {
+            style.well_error = NULL;
+            SetWindowTextW(edit, expected);
+        } else {
+            style.well_error = edit;
+        }
+        invalidate_well(edit);
+        if (show_error)
+            show_tip(edit, T(P_PATH_INVALID), true);
+        return false;
+    }
+    style.well_error = NULL;
+    lstrcpynW(record ? S.cfg.rec_dir : S.cfg.save_dir, path, MAX_PATH);
+    if (record)
+        S.custom = *path != 0;
+    apply();
+    show_save_dir();
+    show_rec_dir();
+    invalidate_well(edit);
+    return true;
+}
+
+static void open_in_explorer(HWND anchor, const WCHAR *path, bool select_file)
+{
+    if (!path || !*path)
+        return;
+    DWORD attr = GetFileAttributesW(path);
+    if (attr == INVALID_FILE_ATTRIBUTES || (!select_file && !(attr & FILE_ATTRIBUTE_DIRECTORY))) {
+        show_tip(anchor, T(P_PATH_INVALID), true);
+        return;
+    }
+    WCHAR explorer[MAX_PATH + 16], arg[MAX_PATH + 16];
+    UINT n = GetSystemWindowsDirectoryW(explorer, MAX_PATH);
+    if (!S.shell_exec || !n || n >= MAX_PATH)
+        return;
+    lstrcatW(explorer, L"\\explorer.exe");
+    wsprintfW(arg, select_file ? L"/select,\"%s\"" : L"\"%s\"", path);
+    S.shell_exec(S.dlg, NULL, explorer, arg, NULL, SW_SHOWNORMAL);
 }
 
 static const int rec_frame_rates[] = {10, 15, 30, 60};
@@ -523,7 +641,8 @@ static void show_names(void)
 }
 
 /* Windows' picker of a folder, or of a program; false when nothing was picked */
-static bool pick_path(HWND owner, WCHAR *out, int cap, bool program)
+typedef HRESULT(WINAPI *PFN_SHCreateItemFromParsingName)(PCWSTR, IBindCtx *, REFIID, void **);
+static bool pick_path(HWND owner, WCHAR *out, int cap, bool program, const WCHAR *initial_dir, const WCHAR *title)
 {
     IFileOpenDialog *d = NULL;
     IShellItem *item = NULL;
@@ -540,6 +659,23 @@ static bool pick_path(HWND owner, WCHAR *out, int cap, bool program)
         opt |= FOS_PICKFOLDERS;
     }
     IFileOpenDialog_SetOptions(d, opt | FOS_FORCEFILESYSTEM);
+    if (title && *title)
+        IFileOpenDialog_SetTitle(d, title);
+    if (!program && initial_dir && *initial_dir) {
+        DWORD attr = GetFileAttributesW(initial_dir);
+        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            HMODULE sh = GetModuleHandleW(L"shell32.dll");
+            if (!sh)
+                sh = LoadLibraryW(L"shell32.dll");
+            PFN_SHCreateItemFromParsingName parse =
+                sh ? (PFN_SHCreateItemFromParsingName)(void *)GetProcAddress(sh, "SHCreateItemFromParsingName") : NULL;
+            IShellItem *init = NULL;
+            if (parse && SUCCEEDED(parse(initial_dir, NULL, &IID_IShellItem, (void **)&init)) && init) {
+                IFileOpenDialog_SetFolder(d, init);
+                IShellItem_Release(init);
+            }
+        }
+    }
     if (SUCCEEDED(IFileOpenDialog_Show(d, owner)) && SUCCEEDED(IFileOpenDialog_GetResult(d, &item))) {
         if (SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path))) {
             ok = lstrlenW(path) < cap;
@@ -663,7 +799,7 @@ static void apps_delete(HWND list, int i)
 static void apps_browse(HWND h, HWND list)
 {
     WCHAR path[MAX_PATH];
-    if (!pick_path(h, path, MAX_PATH, true))
+    if (!pick_path(h, path, MAX_PATH, true, NULL, NULL))
         return;
     const WCHAR *name = wcsrchr(path, L'\\');
     LVFINDINFOW find = {LVFI_STRING, name ? name + 1 : path};
@@ -812,42 +948,43 @@ static INT_PTR CALLBACK apps_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 /* ---- shortcut list: short and plain, the few keys people actually use ------------- */
 
-/* One row: what it does, and its keys. The keys are a fixed name (the same in every
- * language), else a text, else the global hotkey `hk` as it is set. */
+/* One row: what it does, and its keys. The keys are a toolbar action shortcut (`tb_act >= 0`),
+ * a fixed name (the same in every language), else a text, else the global hotkey `hk` as it is set. */
 typedef struct {
     int group; /* 0..2: S_SC_G_CAPTURE + group */
     int what;  /* S_... */
     const WCHAR *keys;
     int keys_s; /* S_..., 0: none */
     int hk;
+    int tb_act; /* TB_ACT_*, or -1 */
 } Shortcut;
 
 static const Shortcut kShortcuts[] = {
-    {0, S_SC_START, NULL, 0, HK_CAPTURE},
-    {0, S_SC_COPY_HK, NULL, 0, HK_COPY},
-    {0, S_SC_QUICK, NULL, 0, HK_QUICK},
-    {0, S_SC_PICKER, NULL, 0, HK_PICK},
-    {0, S_SC_WINDOW, NULL, S_K_CLICK, 0},
-    {0, S_SC_COPY, NULL, S_K_ENTER_DBL, 0},
-    {0, S_SC_SAVE, L"Ctrl+S", 0, 0},
-    {0, S_SC_PIN, L"Ctrl+T", 0, 0},
-    {0, S_SC_OCR, L"Ctrl+O", 0, 0},
-    {0, S_PRIVACY_CAPTURE, L"Ctrl+Shift+O", 0, 0},
-    {0, S_PM_OCR, L"Ctrl+Shift+C", 0, 0},
-    {0, S_SC_LONG, L"Ctrl+L", 0, 0},
-    {0, S_SC_SIZE, L"Ctrl+R", 0, 0},
-    {0, S_SC_GIF, L"Ctrl+Shift+G", 0, 0},
-    {0, S_SC_REC, L"Ctrl+Shift+R", 0, 0},
-    {0, S_SC_UNDO, L"Ctrl+Z", 0, 0},
-    {0, S_SC_CANCEL, L"Esc", 0, 0},
-    {1, S_SC_PIN_CLIP, NULL, 0, HK_PIN},
-    {1, S_SC_ZOOM, NULL, S_K_WHEEL, 0},
-    {1, S_SC_OPACITY, NULL, S_K_CTRL_WHEEL, 0},
-    {1, S_SC_CLOSE, NULL, S_K_DBL_ESC, 0},
-    {2, S_SC_GROW, NULL, S_K_WHEEL_CAP, 0},
-    {2, S_SC_NUDGE, NULL, S_K_ARROWS, 0},
-    {2, S_SC_NUDGE10, NULL, S_K_SHIFT_SAME, 0},
-    {2, S_SC_COLOR, NULL, S_K_C_CAP, 0},
+    {0, S_SC_START, NULL, 0, HK_CAPTURE, -1},
+    {0, S_SC_COPY_HK, NULL, 0, HK_COPY, -1},
+    {0, S_SC_QUICK, NULL, 0, HK_QUICK, -1},
+    {0, S_SC_PICKER, NULL, 0, HK_PICK, -1},
+    {0, S_SC_WINDOW, NULL, S_K_CLICK, 0, -1},
+    {0, S_SC_COPY, NULL, S_K_ENTER_DBL, 0, -1},
+    {0, S_SC_SAVE, NULL, 0, 0, TB_ACT_SAVE},
+    {0, S_SC_PIN, NULL, 0, 0, TB_ACT_PIN},
+    {0, S_SC_OCR, NULL, 0, 0, TB_ACT_OCR},
+    {0, S_PRIVACY_CAPTURE, NULL, 0, 0, TB_ACT_PRIVACY},
+    {0, S_PM_OCR, NULL, 0, 0, TB_ACT_OCRCOPY},
+    {0, S_SC_LONG, NULL, 0, 0, TB_ACT_LONG},
+    {0, S_SC_SIZE, L"Ctrl+R", 0, 0, -1},
+    {0, S_SC_GIF, NULL, 0, 0, TB_ACT_GIF},
+    {0, S_SC_REC, NULL, 0, 0, TB_ACT_REC},
+    {0, S_SC_UNDO, L"Ctrl+Z", 0, 0, -1},
+    {0, S_SC_CANCEL, L"Esc", 0, 0, -1},
+    {1, S_SC_PIN_CLIP, NULL, 0, HK_PIN, -1},
+    {1, S_SC_ZOOM, NULL, S_K_WHEEL, 0, -1},
+    {1, S_SC_OPACITY, NULL, S_K_CTRL_WHEEL, 0, -1},
+    {1, S_SC_CLOSE, NULL, S_K_DBL_ESC, 0, -1},
+    {2, S_SC_GROW, NULL, S_K_WHEEL_CAP, 0, -1},
+    {2, S_SC_NUDGE, NULL, S_K_ARROWS, 0, -1},
+    {2, S_SC_NUDGE10, NULL, S_K_SHIFT_SAME, 0, -1},
+    {2, S_SC_COLOR, NULL, S_K_C_CAP, 0, -1},
 };
 
 static void fill_shortcuts(HWND list)
@@ -872,7 +1009,13 @@ static void fill_shortcuts(HWND list)
     for (int i = 0; i < COUNTOF(kShortcuts); i++) {
         const Shortcut *s = &kShortcuts[i];
         WCHAR keys[40];
-        if (s->keys || s->keys_s)
+        if (s->tb_act >= 0) {
+            TbKey tk = S.cfg.toolbar.action_key[s->tb_act];
+            if (tk.vk)
+                hotkey_format(tk.mod, tk.vk, keys);
+            else
+                lstrcpynW(keys, T(SC_UNSET), COUNTOF(keys));
+        } else if (s->keys || s->keys_s)
             lstrcpynW(keys, s->keys ? s->keys : g_tr[s->keys_s], COUNTOF(keys));
         else if (S.cfg.vk[s->hk])
             hotkey_format(S.cfg.mod[s->hk], S.cfg.vk[s->hk], keys);
@@ -1545,6 +1688,15 @@ static bool apply_toolbar(void)
     return true;
 }
 
+static bool apply_toolbar_key(bool actions, int item, bool custom, TbKey key)
+{
+    if (!save_settings())
+        return false;
+    notify_daemon(SETTINGS_TOOLBAR_KEY, (LPARAM)toolbar_pack_key(actions, item, custom, key));
+    refresh_toolbar_ui();
+    return true;
+}
+
 bool settings_read_toolbar(ToolbarLayout *layout, uint64_t packed)
 {
     _Static_assert(T_LAST * 5 + 1 <= 64 && T_LAST < 16, "toolbar layout fits in LPARAM");
@@ -1619,7 +1771,7 @@ bool settings_set_switch(Config *cfg, int id, bool on)
 
 static void page_command(HWND page, int id, int code, HWND ctl)
 {
-    WCHAR path[MAX_PATH], arg[MAX_PATH + 16];
+    WCHAR path[MAX_PATH];
     if (id >= PREF_HELP && code == BN_CLICKED) {
         int text = id - PREF_HELP;
         if (text < S_COUNT)
@@ -1786,23 +1938,9 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         show_rec_dir();
         break;
     case PREF_SCREEN_APPLY:
-    case PREF_REC_APPLY: {
-        bool record = id == PREF_REC_APPLY;
-        GetDlgItemTextW(page, record ? IDC_REC_DIR : IDC_SAVE_DIR, path, COUNTOF(path));
-        DWORD attr = GetFileAttributesW(path);
-        if (*path && (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) ||
-                      !((path[0] == L'\\' && path[1] == L'\\') ||
-                        (path[1] == L':' && (path[2] == L'\\' || path[2] == L'/'))))) {
-            show_tip(ctl, T(P_PATH_INVALID), true);
-            break;
-        }
-        lstrcpynW(record ? S.cfg.rec_dir : S.cfg.save_dir, path, MAX_PATH);
-        if (record) S.custom = *path != 0;
-        apply();
-        show_save_dir();
-        show_rec_dir();
+    case PREF_REC_APPLY:
+        commit_location_dir(page, GetDlgItem(page, id == PREF_REC_APPLY ? IDC_REC_DIR : IDC_SAVE_DIR), false, true);
         break;
-    }
     case PREF_APPS_APPLY:
         GetDlgItemTextW(page, PREF_APPS_EDIT, S.cfg.block_apps, COUNTOF(S.cfg.block_apps));
         apply();
@@ -1838,15 +1976,23 @@ static void page_command(HWND page, int id, int code, HWND ctl)
                 S.shell_exec(S.dlg, L"open", path, NULL, NULL, SW_SHOWNORMAL);
         }
         break;
-    case IDC_OPEN_DIR: { /* Explorer by its full path: by name alone the current folder, the program's, comes first */
-        WCHAR explorer[MAX_PATH + 16];
-        UINT n = GetSystemWindowsDirectoryW(explorer, MAX_PATH);
+    case IDC_OPEN_DIR:
         ensure_ini(path);
-        wsprintfW(arg, L"/select,\"%s\"", path);
-        if (S.shell_exec && n && n < MAX_PATH) {
-            lstrcatW(explorer, L"\\explorer.exe");
-            S.shell_exec(S.dlg, NULL, explorer, arg, NULL, SW_SHOWNORMAL);
-        }
+        open_in_explorer(ctl, path, true);
+        break;
+    case PREF_SAVE_OPEN: {
+        WCHAR dir[MAX_PATH], rec[MAX_PATH];
+        resolve_save_dirs(!S.cfg.save_dir[0], false, dir, rec);
+        open_in_explorer(ctl, dir, false);
+        break;
+    }
+    case PREF_REC_OPEN: {
+        WCHAR dir[MAX_PATH], rec[MAX_PATH];
+        if (S.custom && S.cfg.rec_dir[0])
+            lstrcpynW(rec, S.cfg.rec_dir, MAX_PATH);
+        else
+            resolve_save_dirs(false, !S.cfg.save_dir[0], dir, rec);
+        open_in_explorer(ctl, rec, false);
         break;
     }
     case IDC_PROJECT:
@@ -1882,19 +2028,27 @@ static void page_command(HWND page, int id, int code, HWND ctl)
         ocr_show();
         notify_daemon(SETTINGS_RELOAD, false); /* its toolbar no longer has the text buttons */
         break;
-    case IDC_SAVE_PICK:
-        if (pick_path(S.dlg, S.cfg.save_dir, COUNTOF(S.cfg.save_dir), false)) {
+    case IDC_SAVE_PICK: {
+        WCHAR init[MAX_PATH], unused[MAX_PATH];
+        resolve_save_dirs(false, false, init, unused);
+        if (pick_path(S.dlg, S.cfg.save_dir, COUNTOF(S.cfg.save_dir), false, init, T(C_SAVE_DIR))) {
+            style.well_error = NULL;
             show_save_dir();
             apply();
+            invalidate_well(GetDlgItem(page, IDC_SAVE_DIR));
         }
         break;
-    case IDC_REC_PICK:
-        if (pick_path(S.dlg, S.cfg.rec_dir, COUNTOF(S.cfg.rec_dir), false)) {
+    }
+    case IDC_REC_PICK: {
+        const WCHAR *init = (S.custom && S.cfg.rec_dir[0]) ? S.cfg.rec_dir : S.shared_path;
+        if (pick_path(S.dlg, S.cfg.rec_dir, COUNTOF(S.cfg.rec_dir), false, init, T(C_REC_DIR))) {
+            style.well_error = NULL;
             S.custom = true;
             show_rec_dir();
             apply();
         }
         break;
+    }
     case IDC_HELPBTN:
     case IDC_BUILTIN:
         show_help(S.dlg);
@@ -1941,6 +2095,7 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             S.cfg.also_save = d.also_save;
             CheckDlgButton(page, IDC_ALSO_SAVE, d.also_save ? BST_CHECKED : BST_UNCHECKED);
         } else if (page == S.page[PG_TOOLBAR]) {
+            toollist_cancel_all();
             S.cfg.toolbar = d.toolbar;
             CheckDlgButton(page, PREF_TOOL_FOLD, d.toolbar.fold ? BST_CHECKED : BST_UNCHECKED);
             refresh_toolbar_ui();
@@ -2029,18 +2184,28 @@ static INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return (INT_PTR)style.paper_brush;
     case WM_CTLCOLOREDIT:
         SetTextColor((HDC)wp, style.ink);
-        SetBkColor((HDC)wp, style.high ? GetSysColor(COLOR_WINDOW) : style.field);
-        return (INT_PTR)style.field_brush;
+        SetBkColor((HDC)wp, style.high ? GetSysColor(COLOR_WINDOW) : style.well);
+        return (INT_PTR)style.well_brush;
     case WM_CTLCOLORLISTBOX:
         SetTextColor((HDC)wp, style.ink);
         SetBkColor((HDC)wp, style.card);
         return (INT_PTR)style.card_brush;
     case WM_CTLCOLORSTATIC: {
+        int lk = (int)GetWindowLongPtrW((HWND)lp, GWLP_USERDATA);
+        if (lk == LOOK_WELL_TEXT || lk == LOOK_WELL_MUTED) {
+            SetTextColor((HDC)wp, lk == LOOK_WELL_MUTED ? style.muted : style.ink);
+            SetBkColor((HDC)wp, style.high ? GetSysColor(COLOR_WINDOW) : style.well);
+            return (INT_PTR)style.well_brush;
+        }
         bool card = ground((HWND)lp) == style.card;
-        SetTextColor((HDC)wp, GetWindowLongPtrW((HWND)lp, GWLP_USERDATA) == LOOK_MUTED ? style.muted : style.ink);
+        SetTextColor((HDC)wp, lk == LOOK_MUTED ? style.muted : style.ink);
         SetBkColor((HDC)wp, card ? style.card : style.paper);
         return (INT_PTR)(card ? style.card_brush : style.paper_brush);
     }
+    case WM_LBUTTONDOWN:
+        if (well_click_focus(h, (POINT){GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}))
+            return TRUE;
+        break;
     case WM_COMMAND:
         page_command(h, LOWORD(wp), HIWORD(wp), (HWND)lp);
         return TRUE;
@@ -2527,11 +2692,9 @@ static LRESULT CALLBACK scroll_control(HWND h, UINT m, WPARAM wp, LPARAM lp, UIN
         return 0;
     if ((m == WM_KEYDOWN || m == WM_GETDLGCODE) && wp == VK_RETURN) {
         int cid = GetDlgCtrlID(h);
-        int submit = cid == IDC_REC_DIR      ? PREF_REC_APPLY
-                     : cid == IDC_SAVE_DIR   ? PREF_SCREEN_APPLY
-                     : cid == PREF_APPS_EDIT ? PREF_APPS_APPLY
-                     : cid == PREF_RATE      ? PREF_RATE_APPLY
-                                             : 0;
+        int submit = cid == PREF_APPS_EDIT ? PREF_APPS_APPLY
+                     : cid == PREF_RATE    ? PREF_RATE_APPLY
+                                           : 0;
         if (submit) {
             if (m == WM_GETDLGCODE)
                 return S.subclass_default(h, m, wp, lp) | DLGC_WANTMESSAGE;
@@ -2589,10 +2752,12 @@ static unsigned *list_folded(HWND h)
     return is_action_list(h) ? &S.cfg.toolbar.action_folded : &S.cfg.toolbar.folded;
 }
 
-enum { HIT_ROW = 0, HIT_UP = 1, HIT_DOWN = 2, HIT_SEG_BAR = 3, HIT_SEG_MORE = 4, HIT_SEG_OFF = 5 };
+enum { HIT_ROW = 0, HIT_UP = 1, HIT_DOWN = 2, HIT_SEG_BAR = 3, HIT_SEG_MORE = 4, HIT_SEG_OFF = 5, HIT_KEY = 6 };
 
 typedef struct {
     int focus_row, hover_row, hover_part, press_row, press_part, drag_src, drag_dst, drag_y, press_y;
+    int rec_row;
+    bool keys_released;
     bool dragging;
     ToolbarLayout backup;
 } ToolListState;
@@ -2610,11 +2775,43 @@ static void refresh_toolbar_ui(void)
     }
 }
 
+static void toollist_record_end(HWND h, ToolListState *st, bool reclaim_keys, bool keep_tip)
+{
+    if (!st || st->rec_row < 0)
+        return;
+    st->rec_row = -1;
+    if (!keep_tip)
+        hide_tip();
+    if (st->keys_released) {
+        st->keys_released = false;
+        if (reclaim_keys)
+            notify_daemon(SETTINGS_RELOAD, false);
+    }
+    InvalidateRect(h, NULL, FALSE);
+}
+
+static void toollist_cancel_all(void)
+{
+    HWND page = S.page[PG_TOOLBAR];
+    if (!page)
+        return;
+    static const int ids[] = {PREF_TOOL_LIST, PREF_ACTION_LIST};
+    for (int i = 0; i < COUNTOF(ids); i++) {
+        HWND list = GetDlgItem(page, ids[i]);
+        if (!list)
+            continue;
+        ToolListState *st = (ToolListState *)GetWindowLongPtrW(list, GWLP_USERDATA);
+        if (st && st->rec_row >= 0)
+            toollist_record_end(list, st, true, false);
+    }
+}
+
 static void set_toolbar_tab(int tab)
 {
     tab = CLAMPI(tab, 0, 1);
     if (S.toolbar_tab == tab)
         return;
+    toollist_cancel_all();
     S.toolbar_tab = tab;
     S.page_width[PG_TOOLBAR] = 0;
     layout_pages();
@@ -2638,6 +2835,18 @@ static void toollist_split_tip(bool actions, int item, const WCHAR **name, int *
         *nlen = lstrlenW(*name);
         *sc = NULL;
     }
+}
+
+static void toollist_item_name(bool actions, int item, WCHAR *out, int cap)
+{
+    const WCHAR *name, *sc;
+    int nlen;
+    toollist_split_tip(actions, item, &name, &nlen, &sc);
+    if (nlen >= cap)
+        nlen = cap - 1;
+    if (nlen > 0)
+        memcpy(out, name, (size_t)nlen * sizeof(WCHAR));
+    out[nlen > 0 ? nlen : 0] = 0;
 }
 
 static int toollist_row_height(HWND h) { return MAXI(1, dip(h, 42)); }
@@ -2689,6 +2898,171 @@ static RECT toollist_arrow_rect(HWND h, RECT row, bool down)
     return (RECT){x1 - bw, top, x1, top + bw};
 }
 
+static RECT toollist_key_rect(HWND h, RECT row)
+{
+    RECT au = toollist_arrow_rect(h, row, false);
+    int well = dip(h, 26), tx0 = row.left + dip(h, 18) + well + dip(h, 10);
+    int right = au.left - dip(h, 8);
+    int avail = right - tx0;
+    int min_name = dip(h, 64);
+    int pw = CLAMPI(avail - min_name, 0, dip(h, 116));
+    if (pw < dip(h, 52))
+        return (RECT){0, 0, 0, 0};
+    int ph = dip(h, 26);
+    int top = row.top + (row.bottom - row.top - ph) / 2;
+    return (RECT){right - pw, top, right, top + ph};
+}
+
+static bool toollist_is_reserved(UINT mods, UINT vk)
+{
+    if (vk == VK_ESCAPE || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU)
+        return true;
+    if (!mods && (vk == VK_RETURN || vk == VK_BACK || vk == VK_DELETE))
+        return true;
+    if ((vk >= VK_LEFT && vk <= VK_DOWN) && !(mods & (MOD_ALT | MOD_WIN)))
+        return true;
+    if (mods == MOD_CONTROL && (vk == 'C' || vk == 'Z' || vk == 'Y' || vk == 'A' || vk == 'R'))
+        return true;
+    if (mods == (MOD_CONTROL | MOD_SHIFT) && vk == 'Z')
+        return true;
+    if (mods == MOD_SHIFT && (vk == 'W' || vk == 'A' || vk == 'S' || vk == 'D'))
+        return true;
+    return false;
+}
+
+static bool toollist_find_conflict(bool self_actions, int self_item, UINT mods, UINT vk, WCHAR *who, int cap)
+{
+    if (!vk)
+        return false;
+    for (int act = 0; act < TB_ACT_COUNT; act++) {
+        if (self_actions && act == self_item)
+            continue;
+        TbKey k = S.cfg.toolbar.action_key[act];
+        if (k.vk == vk && k.mod == mods) {
+            toollist_item_name(true, act, who, cap);
+            return true;
+        }
+    }
+    for (int tool = T_RECT; tool <= T_LAST; tool++) {
+        if (!self_actions && tool == self_item)
+            continue;
+        if (!(S.cfg.toolbar.tool_key_custom & (1u << tool)))
+            continue;
+        TbKey k = S.cfg.toolbar.tool_key[tool];
+        if (k.vk == vk && k.mod == mods) {
+            toollist_item_name(false, tool, who, cap);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool toollist_matches_global(UINT mods, UINT vk)
+{
+    if (!vk)
+        return false;
+    for (int hk = 1; hk < HK_COUNT; hk++)
+        if (S.cfg.vk[hk] == vk && S.cfg.mod[hk] == mods)
+            return true;
+    return false;
+}
+
+static void toollist_record_begin(HWND h, ToolListState *st, int row)
+{
+    int count = list_count(h);
+    if (!st || row < 0 || row >= count)
+        return;
+    if (st->dragging) {
+        S.cfg.toolbar = st->backup;
+        st->dragging = false;
+        KillTimer(h, 1);
+    }
+    bool was_rec = st->rec_row >= 0;
+    st->rec_row = row;
+    st->focus_row = row;
+    if (!was_rec) {
+        notify_daemon(SETTINGS_RELEASE_KEYS, false);
+        st->keys_released = true;
+    }
+    show_tip(h, T(P_TOOL_KEY_HINT), false);
+    InvalidateRect(h, NULL, FALSE);
+}
+
+static bool toollist_commit_key(HWND h, ToolListState *st, int row, bool custom, TbKey key, bool keep_tip)
+{
+    int count = list_count(h);
+    if (row < 0 || row >= count)
+        return false;
+    bool actions = is_action_list(h);
+    int item = list_order(h)[row];
+    if (actions) {
+        TbKey def = toolbar_action_default_key(item);
+        if (!custom) {
+            WCHAR who[64];
+            if (def.vk && toollist_find_conflict(true, item, def.mod, def.vk, who, COUNTOF(who))) {
+                WCHAR msg[160];
+                wsprintfW(msg, T(P_TOOL_KEY_CONFLICT), who);
+                show_tip(h, msg, true);
+                MessageBeep(MB_OK);
+                return false;
+            }
+            key = def;
+            S.cfg.toolbar.action_key[item] = def;
+            S.cfg.toolbar.action_key_custom &= ~(1u << item);
+        } else {
+            S.cfg.toolbar.action_key[item] = key;
+            if (key.mod == def.mod && key.vk == def.vk) {
+                S.cfg.toolbar.action_key_custom &= ~(1u << item);
+                custom = false;
+            } else {
+                S.cfg.toolbar.action_key_custom |= 1u << item;
+            }
+        }
+    } else {
+        if (!custom) {
+            key = (TbKey){0, 0};
+            S.cfg.toolbar.tool_key[item] = key;
+            S.cfg.toolbar.tool_key_custom &= ~(1u << item);
+        } else {
+            S.cfg.toolbar.tool_key[item] = key;
+            S.cfg.toolbar.tool_key_custom |= 1u << item;
+        }
+    }
+    apply_toolbar_key(actions, item, custom, key);
+    if (st && st->rec_row >= 0)
+        toollist_record_end(h, st, true, keep_tip);
+    return true;
+}
+
+static bool toollist_try_bind(HWND h, ToolListState *st, int row, UINT mods, UINT vk)
+{
+    WCHAR name[40];
+    hotkey_format(0, vk, name);
+    if ((!mods && !ok_without_modifier(vk)) || !name[0] || vk > 0xFFu) {
+        MessageBeep(MB_OK);
+        return false;
+    }
+    if (toollist_is_reserved(mods, vk)) {
+        show_tip(h, T(P_TOOL_KEY_RESERVED), true);
+        MessageBeep(MB_OK);
+        return false;
+    }
+    bool actions = is_action_list(h);
+    int item = list_order(h)[row];
+    WCHAR who[64];
+    if (toollist_find_conflict(actions, item, mods, vk, who, COUNTOF(who))) {
+        WCHAR msg[160];
+        wsprintfW(msg, T(P_TOOL_KEY_CONFLICT), who);
+        show_tip(h, msg, true);
+        MessageBeep(MB_OK);
+        return false;
+    }
+    bool warn_global = toollist_matches_global(mods, vk);
+    if (warn_global)
+        show_tip(h, T(P_TOOL_KEY_GLOBAL), true);
+    return toollist_commit_key(h, st, row, true, (TbKey){(uint8_t)mods, (uint8_t)vk}, warn_global);
+}
+
 static int toollist_hit_part(HWND h, int row, int x)
 {
     RECT rc;
@@ -2716,6 +3090,9 @@ static int toollist_hit_part(HWND h, int row, int x)
     RECT ad = toollist_arrow_rect(h, r, true);
     if (row >= 0 && row < count - 1 && x >= ad.left && x <= ad.right)
         return HIT_DOWN;
+    RECT kr = toollist_key_rect(h, r);
+    if (kr.right > kr.left && x >= kr.left && x <= kr.right)
+        return HIT_KEY;
     return HIT_ROW;
 }
 
@@ -2784,7 +3161,8 @@ static void draw_micro_chevron(HWND h, RECT box, bool down, COLORREF c)
 }
 
 static void draw_tool_row(HWND h, HDC dc, RECT row, int row_idx, int count, bool actions, int item, bool enabled,
-                          bool folded, bool hovered, int hover_part, bool lifted, bool focused)
+                          bool folded, bool hovered, int hover_part, bool lifted, bool focused, bool recording,
+                          const ToolbarKeys *resolved)
 {
     COLORREF bg = lifted  ? tone(style.card, style.ink, style.dark ? 22 : 12)
                 : hovered ? tone(style.card, style.ink, style.dark ? 12 : 7)
@@ -2881,31 +3259,69 @@ static void draw_tool_row(HWND h, HDC dc, RECT row, int row_idx, int count, bool
         }
     }
 
+    RECT kr = toollist_key_rect(h, row);
+    if (kr.right > kr.left) {
+        TbKey k = actions ? resolved->action[item] : resolved->tool[item];
+        bool is_auto = !actions && ((resolved->tool_auto & (1u << item)) != 0);
+        bool is_custom = actions ? ((S.cfg.toolbar.action_key_custom & (1u << item)) != 0)
+                                 : ((S.cfg.toolbar.tool_key_custom & (1u << item)) != 0);
+        bool key_hot = !lifted && hovered && hover_part == HIT_KEY;
+        float krad = (float)dip(h, 6);
+        float kbw = recording ? MAXI(2.f, (float)dip(h, 2)) : 1.f;
+        COLORREF kbg = recording ? style.field
+                     : key_hot   ? tone(tr_bg, style.ink, style.dark ? 16 : 8)
+                                 : tr_bg;
+        COLORREF kbd = recording ? (style.high ? style.ink : style.accent)
+                     : style.high ? style.ink
+                     : key_hot    ? tone(style.line, style.accent, 110)
+                     : (is_custom && k.vk && enabled) ? tone(style.line, style.accent, style.dark ? 95 : 70)
+                                                      : style.line;
+        px_round((float)kr.left, (float)kr.top, (float)kr.right, (float)kr.bottom, krad, kbg);
+        px_shape((float)kr.left, (float)kr.top, (float)kr.right, (float)kr.bottom, krad, kbw, kbd);
+
+        WCHAR ktxt[64];
+        COLORREF kfg;
+        if (recording) {
+            UINT m = held_mods();
+            ktxt[0] = 0;
+            if (m) {
+                if (m & MOD_WIN) lstrcatW(ktxt, L"Win+");
+                if (m & MOD_CONTROL) lstrcatW(ktxt, L"Ctrl+");
+                if (m & MOD_ALT) lstrcatW(ktxt, L"Alt+");
+                if (m & MOD_SHIFT) lstrcatW(ktxt, L"Shift+");
+            } else {
+                lstrcpynW(ktxt, T(HKF_PRESS), COUNTOF(ktxt));
+            }
+            kfg = style.high ? style.ink : style.accent;
+            SelectObject(dc, style.small_sel ? style.small_sel : style.body);
+        } else if (k.vk) {
+            hotkey_format(k.mod, k.vk, ktxt);
+            kfg = !enabled ? tone(bg, style.muted, 135) : is_auto ? style.muted : style.ink;
+            SelectObject(dc, (is_custom && enabled) ? (style.small_sel ? style.small_sel : style.body)
+                                                    : (style.small ? style.small : style.body));
+        } else {
+            lstrcpynW(ktxt, T(UNSET), COUNTOF(ktxt));
+            kfg = !enabled ? tone(bg, style.muted, 115) : tone(kbg, style.muted, 185);
+            SelectObject(dc, style.small ? style.small : style.body);
+        }
+        RECT ktr = {kr.left + dip(h, 6), kr.top, kr.right - dip(h, 6), kr.bottom};
+        SetTextColor(dc, kfg);
+        DrawTextW(dc, ktxt, -1, &ktr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+
     SelectObject(dc, style.body);
     int tx0 = wx + well + dip(h, 10);
-    int tx1 = au.left - dip(h, 8);
+    int tx1 = (kr.right > kr.left ? kr.left : au.left) - dip(h, 8);
     if (tx1 > tx0) {
         const WCHAR *name, *sc;
         int nlen;
         toollist_split_tip(actions, item, &name, &nlen, &sc);
-        int sc_w = 0;
-        if (sc) {
-            SIZE sz = {0};
-            if (GetTextExtentPoint32W(dc, sc, lstrlenW(sc), &sz))
-                sc_w = sz.cx;
-        }
-        bool show_sc = sc && (tx1 - tx0 >= sc_w + dip(h, 72));
-        RECT nr = {tx0, row.top, tx1 - (show_sc ? sc_w + dip(h, 10) : 0), row.bottom};
+        RECT nr = {tx0, row.top, tx1, row.bottom};
         SetTextColor(dc, enabled ? style.ink : style.muted);
         DrawTextW(dc, name, nlen, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-        if (show_sc) {
-            RECT sr = {tx1 - sc_w, row.top, tx1, row.bottom};
-            SetTextColor(dc, enabled ? style.muted : tone(bg, style.muted, 130));
-            DrawTextW(dc, sc, -1, &sr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        }
     }
     SelectObject(dc, old);
-    if (focused)
+    if (focused && !recording)
         focus_ring(h, dc, (RECT){row.left + 1, row.top + 1, row.right - 1, row.bottom - 1}, dip(h, 6),
                    style.high ? style.ink : style.accent);
 }
@@ -2939,6 +3355,14 @@ static void draw_tool_list(HWND h, HDC dc)
         order[st->drag_dst] = tmp;
     }
 
+    ToolbarLayout preview = S.cfg.toolbar;
+    if (!actions && st->dragging) {
+        for (int i = 0; i < count; i++)
+            preview.order[i] = (uint8_t)order[i];
+    }
+    ToolbarKeys resolved;
+    toolbar_resolve_keys(&preview, &resolved);
+
     bool show_key = show_focus(h);
     for (int i = 0; i < count; i++) {
         RECT row = {0, i * rh, rc.right, (i + 1) * rh};
@@ -2958,7 +3382,7 @@ static void draw_tool_list(HWND h, HDC dc)
         bool fd = (fold_mask & (1u << item)) != 0;
         bool hov = !st->dragging && st->hover_row == i;
         draw_tool_row(h, dc, row, i, count, actions, item, en, fd, hov, hov ? st->hover_part : HIT_ROW, false,
-                      show_key && st->focus_row == i);
+                      show_key && st->focus_row == i, !st->dragging && st->rec_row == i, &resolved);
     }
 
     if (st->dragging && dragged_item >= 0) {
@@ -2966,7 +3390,8 @@ static void draw_tool_list(HWND h, HDC dc)
         RECT row = {0, top, rc.right, top + rh};
         bool en = (en_mask & (1u << dragged_item)) != 0;
         bool fd = (fold_mask & (1u << dragged_item)) != 0;
-        draw_tool_row(h, dc, row, st->drag_dst, count, actions, dragged_item, en, fd, true, HIT_ROW, true, false);
+        draw_tool_row(h, dc, row, st->drag_dst, count, actions, dragged_item, en, fd, true, HIT_ROW, true, false,
+                      false, &resolved);
     }
 }
 
@@ -2978,7 +3403,7 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!st)
             return FALSE;
         memset(st, 0, sizeof *st);
-        st->hover_row = st->press_row = st->drag_src = st->drag_dst = -1;
+        st->hover_row = st->press_row = st->drag_src = st->drag_dst = st->rec_row = -1;
         st->hover_part = st->press_part = HIT_ROW;
         SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)st);
         return TRUE;
@@ -2991,6 +3416,8 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     track_key_focus(m, wp);
     switch (m) {
     case WM_NCDESTROY:
+        if (st->rec_row >= 0)
+            toollist_record_end(h, st, true, false);
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         mem_free(st);
         return 0;
@@ -3022,9 +3449,13 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_KILLFOCUS:
+        if (st->rec_row >= 0)
+            toollist_record_end(h, st, true, false);
         InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_GETDLGCODE:
+        if (st->rec_row >= 0)
+            return DLGC_WANTALLKEYS;
         if (wp == VK_ESCAPE && st->dragging)
             return DLGC_WANTMESSAGE;
         return DLGC_WANTARROWS | DLGC_WANTCHARS;
@@ -3040,11 +3471,14 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SendMessageW(S.dlg, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
         SetFocus(h);
         int row = CLAMPI(p.y < 0 ? 0 : p.y / rh, 0, count - 1);
+        int part = toollist_hit_part(h, row, p.x);
+        if (st->rec_row >= 0 && !(part == HIT_KEY && row == st->rec_row))
+            toollist_record_end(h, st, part != HIT_KEY, false);
         st->focus_row = row;
         st->press_row = row;
         st->press_y = p.y;
         st->drag_y = p.y;
-        st->press_part = toollist_hit_part(h, row, p.x);
+        st->press_part = part;
         st->dragging = false;
         SetCapture(h);
         InvalidateRect(h, NULL, FALSE);
@@ -3145,13 +3579,65 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             ReleaseCapture();
         if (was_part != HIT_ROW && was_row >= 0 && was_row < count) {
             int at = p.y < 0 ? -1 : p.y / rh;
-            if (at == was_row && toollist_hit_part(h, at, p.x) == was_part)
-                toollist_set_part(h, was_row, was_part);
+            if (at == was_row && toollist_hit_part(h, at, p.x) == was_part) {
+                if (was_part == HIT_KEY)
+                    toollist_record_begin(h, st, was_row);
+                else
+                    toollist_set_part(h, was_row, was_part);
+            }
         }
         InvalidateRect(h, NULL, FALSE);
         return 0;
     }
     case WM_RBUTTONDOWN:
+        if (st->dragging) {
+            S.cfg.toolbar = st->backup;
+            st->dragging = false;
+            KillTimer(h, 1);
+            st->press_part = HIT_ROW;
+            st->press_row = st->drag_src = st->drag_dst = -1;
+            if (GetCapture() == h)
+                ReleaseCapture();
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
+        if (st->rec_row >= 0)
+            toollist_record_end(h, st, true, false);
+        return 0;
+    case WM_RBUTTONUP: {
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        int at = (p.y >= 0 && p.y < count * rh) ? p.y / rh : -1;
+        if (at < 0 || at >= count)
+            return 0;
+        st->focus_row = at;
+        InvalidateRect(h, NULL, FALSE);
+        bool actions = is_action_list(h);
+        int item = list_order(h)[at];
+        ToolbarKeys resolved;
+        toolbar_resolve_keys(&S.cfg.toolbar, &resolved);
+        TbKey cur = actions ? resolved.action[item] : resolved.tool[item];
+        bool is_custom = actions ? ((S.cfg.toolbar.action_key_custom & (1u << item)) != 0)
+                                 : ((S.cfg.toolbar.tool_key_custom & (1u << item)) != 0);
+        HMENU menu = CreatePopupMenu();
+        if (!menu)
+            return 0;
+        AppendMenuW(menu, MF_STRING, 1, T(P_TOOL_KEY_EDIT));
+        AppendMenuW(menu, MF_STRING | ((!cur.vk && (actions || is_custom)) ? MF_GRAYED : 0), 2, T(P_TOOL_KEY_CLEAR));
+        AppendMenuW(menu, MF_STRING | (!is_custom ? MF_GRAYED : 0), 3, T(P_TOOL_KEY_RESET));
+        POINT sp = p;
+        ClientToScreen(h, &sp);
+        int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, sp.x, sp.y, 0, h, NULL);
+        DestroyMenu(menu);
+        if (cmd == 1) {
+            SetFocus(h);
+            toollist_record_begin(h, st, at);
+        } else if (cmd == 2) {
+            toollist_commit_key(h, st, at, true, (TbKey){0, 0}, false);
+        } else if (cmd == 3) {
+            toollist_commit_key(h, st, at, false, (TbKey){0, 0}, false);
+        }
+        return 0;
+    }
     case WM_CAPTURECHANGED:
         if (st->dragging) {
             S.cfg.toolbar = st->backup;
@@ -3160,12 +3646,48 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         st->press_part = HIT_ROW;
         st->press_row = st->drag_src = st->drag_dst = -1;
-        if (m == WM_RBUTTONDOWN && GetCapture() == h)
-            ReleaseCapture();
         InvalidateRect(h, NULL, FALSE);
         return 0;
+    case WM_CHAR:
+    case WM_SYSCHAR:
+    case WM_DEADCHAR:
+    case WM_SYSDEADCHAR:
+        if (st->rec_row >= 0)
+            return 0;
+        break;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        if (st->rec_row >= 0) {
+            if (wp == VK_SNAPSHOT)
+                toollist_try_bind(h, st, st->rec_row, held_mods(), VK_SNAPSHOT);
+            else
+                InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
+        break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
+        if (st->rec_row >= 0) {
+            UINT vk = (UINT)wp, mods = held_mods();
+            if (is_modifier(vk)) {
+                InvalidateRect(h, NULL, FALSE);
+                return 0;
+            }
+            if (!mods && vk == VK_ESCAPE) {
+                toollist_record_end(h, st, true, false);
+                return 0;
+            }
+            if (!mods && vk == VK_BACK) {
+                toollist_commit_key(h, st, st->rec_row, true, (TbKey){0, 0}, false);
+                return 0;
+            }
+            if (!mods && vk == VK_DELETE) {
+                toollist_commit_key(h, st, st->rec_row, false, (TbKey){0, 0}, false);
+                return 0;
+            }
+            toollist_try_bind(h, st, st->rec_row, mods, vk);
+            return 0;
+        }
         if (wp == VK_ESCAPE && st->dragging) {
             S.cfg.toolbar = st->backup;
             st->dragging = false;
@@ -3175,6 +3697,10 @@ static LRESULT CALLBACK toollist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (GetCapture() == h)
                 ReleaseCapture();
             InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
+        if ((wp == VK_RETURN || wp == VK_F2) && !st->dragging) {
+            toollist_record_begin(h, st, st->focus_row);
             return 0;
         }
         if (wp == VK_UP || wp == VK_DOWN) {
@@ -4620,6 +5146,183 @@ static LRESULT CALLBACK trlist_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 #include "preferences_pages.inc"
 
+static void invalidate_well(HWND eh)
+{
+    HWND page = eh ? GetParent(eh) : NULL;
+    if (!page)
+        return;
+    int id = GetDlgCtrlID(eh);
+    for (int i = 0; i < PG_COUNT; i++)
+        if (S.page[i] == page) {
+            for (int k = 0; k < deck[i].wells; k++)
+                if (deck[i].well[k].id == id) {
+                    InvalidateRect(page, &deck[i].well[k].r, TRUE);
+                    return;
+                }
+            return;
+        }
+}
+
+static bool well_click_focus(HWND page, POINT pt)
+{
+    for (int i = 0; i < PG_COUNT; i++)
+        if (S.page[i] == page) {
+            for (int k = 0; k < deck[i].wells; k++) {
+                const DeckWell *dw = &deck[i].well[k];
+                if (!dw->readonly && PtInRect(&dw->r, pt)) {
+                    HWND eh = GetDlgItem(page, dw->id);
+                    if (eh && IsWindowVisible(eh) && IsWindowEnabled(eh)) {
+                        SetFocus(eh);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    return false;
+}
+
+static bool location_edit_dirty(HWND h)
+{
+    WCHAR cur[MAX_PATH], exp[MAX_PATH];
+    GetWindowTextW(h, cur, COUNTOF(cur));
+    normalize_location_input(cur);
+    location_expected_text(GetDlgCtrlID(h) == IDC_REC_DIR, exp, COUNTOF(exp));
+    return lstrcmpW(cur, exp) != 0;
+}
+
+static LRESULT CALLBACK pref_edit_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data)
+{
+    if (data && m == WM_ERASEBKGND && GetFocus() != h)
+        return 1;
+    if (data && (m == WM_PAINT || m == WM_PRINTCLIENT) && GetFocus() != h) {
+        PAINTSTRUCT ps;
+        HDC dc = m == WM_PAINT ? BeginPaint(h, &ps) : (HDC)w;
+        RECT rc;
+        GetClientRect(h, &rc);
+        SetDCBrushColor(dc, style.high ? GetSysColor(COLOR_WINDOW) : style.well);
+        FillRect(dc, &rc, GetStockObject(DC_BRUSH));
+        WCHAR buf[MAX_PATH];
+        if (GetWindowTextW(h, buf, COUNTOF(buf)) > 0) {
+            HGDIOBJ old = SelectObject(dc, style.body);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, IsWindowEnabled(h) ? style.ink : style.muted);
+            DrawTextW(dc, buf, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS);
+            SelectObject(dc, old);
+        }
+        if (m == WM_PAINT)
+            EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_MOUSEMOVE) {
+        if (style.well_hover != h) {
+            HWND old = style.well_hover;
+            style.well_hover = h;
+            TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE | (data ? TME_HOVER : 0), h, HOVER_DEFAULT};
+            TrackMouseEvent(&t);
+            if (old)
+                invalidate_well(old);
+            invalidate_well(h);
+        } else if (data && tip_anchor != h) {
+            TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE | TME_HOVER, h, HOVER_DEFAULT};
+            TrackMouseEvent(&t);
+        }
+    }
+    if (data && m == WM_MOUSEHOVER) {
+        WCHAR buf[MAX_PATH];
+        RECT rc;
+        if (GetWindowTextW(h, buf, COUNTOF(buf)) > 0 && GetClientRect(h, &rc)) {
+            HDC dc = GetDC(h);
+            SIZE sz = {0};
+            if (dc) {
+                HGDIOBJ old = SelectObject(dc, style.body);
+                GetTextExtentPoint32W(dc, buf, lstrlenW(buf), &sz);
+                SelectObject(dc, old);
+                ReleaseDC(h, dc);
+            }
+            if (sz.cx > rc.right - rc.left)
+                show_tip(h, buf, false);
+        }
+    }
+    if (m == WM_MOUSELEAVE) {
+        if (style.well_hover == h) {
+            style.well_hover = NULL;
+            invalidate_well(h);
+        }
+        if (tip_anchor == h)
+            hide_tip();
+    }
+    if (m == WM_LBUTTONDOWN && tip_anchor == h)
+        hide_tip();
+    if (data && m == WM_GETDLGCODE) {
+        if (w == VK_RETURN || (w == VK_ESCAPE && (style.well_error == h || location_edit_dirty(h))))
+            return S.subclass_default(h, m, w, l) | DLGC_WANTMESSAGE;
+    }
+    if (data && m == WM_KEYDOWN) {
+        if (w == VK_RETURN) {
+            commit_location_dir(GetParent(h), h, false, true);
+            return 0;
+        }
+        if (w == VK_ESCAPE && (style.well_error == h || location_edit_dirty(h))) {
+            WCHAR exp[MAX_PATH];
+            location_expected_text(GetDlgCtrlID(h) == IDC_REC_DIR, exp, COUNTOF(exp));
+            style.well_error = NULL;
+            SetWindowTextW(h, exp);
+            if (tip_anchor == h)
+                hide_tip();
+            invalidate_well(h);
+            return 0;
+        }
+    }
+    if ((m == WM_CHAR || m == WM_PASTE) && style.well_error == h) {
+        style.well_error = NULL;
+        invalidate_well(h);
+    }
+    if (m == WM_NCDESTROY) {
+        if (style.well_hover == h)
+            style.well_hover = NULL;
+        if (style.well_error == h)
+            style.well_error = NULL;
+        if (tip_anchor == h)
+            hide_tip();
+    }
+    LRESULT res = S.subclass_default(h, m, w, l);
+    if (m == WM_SETFOCUS) {
+        if (data)
+            InvalidateRect(h, NULL, TRUE);
+        invalidate_well(h);
+    } else if (m == WM_KILLFOCUS) {
+        if (data && IsWindow(h)) {
+            HWND next = (HWND)w;
+            int nid = next && GetParent(next) == GetParent(h) ? GetDlgCtrlID(next) : 0;
+            bool skip_tip = !IsWindowVisible(h) || nid == IDC_SAVE_PICK || nid == IDC_REC_PICK ||
+                            nid == PREF_FOLLOW || nid == IDC_DEFAULTS;
+            if (location_edit_dirty(h)) {
+                if (skip_tip) {
+                    WCHAR exp[MAX_PATH];
+                    location_expected_text(GetDlgCtrlID(h) == IDC_REC_DIR, exp, COUNTOF(exp));
+                    style.well_error = NULL;
+                    SetWindowTextW(h, exp);
+                } else {
+                    commit_location_dir(GetParent(h), h, true, next != NULL);
+                }
+            } else if (style.well_error == h) {
+                style.well_error = NULL;
+            }
+            InvalidateRect(h, NULL, FALSE);
+        }
+        invalidate_well(h);
+    } else if (data && m == WM_SETTEXT && IsWindow(h)) {
+        if (style.well_error == h) {
+            style.well_error = NULL;
+            invalidate_well(h);
+        }
+        if (GetFocus() != h)
+            InvalidateRect(h, NULL, FALSE);
+    }
+    return res;
+}
+
 static void tr_test_feedback(HWND page, const WCHAR *msg)
 {
     tr_set_status(page, msg);
@@ -5107,6 +5810,8 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         draw_release();
         if (style.field_brush)
             DeleteObject(style.field_brush);
+        if (style.well_brush)
+            DeleteObject(style.well_brush);
         if (style.paper_brush)
             DeleteObject(style.paper_brush);
         if (style.rail_brush)
@@ -5186,6 +5891,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             Config f;
             if (config_load(&f)) {
                 S.saved.pin_top = S.cfg.pin_top = f.pin_top;
+                S.saved.pin_frame = S.cfg.pin_frame = f.pin_frame;
                 S.saved.shelf_enabled = S.cfg.shelf_enabled = f.shelf_enabled;
                 S.saved.shelf_auto_capture = S.cfg.shelf_auto_capture = f.shelf_auto_capture;
                 S.saved.shelf_max_items = S.cfg.shelf_max_items = f.shelf_max_items;
@@ -5201,6 +5907,7 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 CheckDlgButton(S.page[PG_PICKER], PREF_PICK_FMT, f.color_hex);
                 CheckDlgButton(S.page[PG_PICKER], PREF_PICK_FMT + 60, !f.color_hex);
                 CheckDlgButton(S.page[PG_PIN], IDC_PIN_TOP, f.pin_top ? BST_CHECKED : BST_UNCHECKED);
+                CheckDlgButton(S.page[PG_PIN], IDC_PIN_FRAME, f.pin_frame ? BST_CHECKED : BST_UNCHECKED);
                 show_shelf_options();
                 CheckDlgButton(S.page[PG_CAPTURE], IDC_EXIT_ASK, f.exit_ask ? BST_CHECKED : BST_UNCHECKED);
             }

@@ -216,6 +216,7 @@ ovp_scale_key:
 .Ltx_font:      .space 8
 .Ltx_mdc:       .space 8
 .Ltx_fs:        .space 4
+.Ltx_tbgen:     .space 4
 .Llab_ok:       .space 4                /* the label's width below is valid */
 .Llab_w:        .space 4                /* for this bright size */
 .Llab_h:        .space 4
@@ -985,16 +986,10 @@ FUNC tip_text
         jbe .Ltip_style
         lea eax, [rcx - T_RECT]
         cmp eax, T_LAST - T_RECT
-        ja 1f
-        mov rcx, qword ptr [rip + g_tr]
-        mov rax, qword ptr [rcx + rax*8 + 8 * S_TIP_TOOL1]
-        ret
-1:      lea eax, [rcx - B_UNDO]
+        jbe .Ltip_tb
+        lea eax, [rcx - B_UNDO]
         cmp eax, B_LAST - B_UNDO
-        ja 2f
-        mov rcx, qword ptr [rip + g_tr]
-        mov rax, qword ptr [rcx + rax*8 + 8 * S_TIP_UNDO]
-        ret
+        jbe .Ltip_tb
 2:      lea eax, [rcx - B_SIZE]
         cmp eax, 2
         ja 3f
@@ -1013,6 +1008,8 @@ FUNC tip_text
         ret
 4:      lea rax, [rip + .Lw_empty]
         ret
+.Ltip_tb:
+        jmp ov_toolbar_tip
 .Ltip_style:
         jmp ov_style_tip
 ENDF
@@ -1075,6 +1072,9 @@ SFUNC tx_check
         mov eax, dword ptr Ov(OV_FONT_S)
         cmp eax, dword ptr [rip + .Ltx_fs]
         jne 1f
+        mov eax, dword ptr [rip + tb_tip_gen]
+        cmp eax, dword ptr [rip + .Ltx_tbgen]
+        jne 1f
         ret
 1:      mov rax, qword ptr [rip + g_tr]
         mov qword ptr [rip + .Ltx_tr], rax
@@ -1084,6 +1084,8 @@ SFUNC tx_check
         mov qword ptr [rip + .Ltx_mdc], rax
         mov eax, dword ptr Ov(OV_FONT_S)
         mov dword ptr [rip + .Ltx_fs], eax
+        mov eax, dword ptr [rip + tb_tip_gen]
+        mov dword ptr [rip + .Ltx_tbgen], eax
         mov dword ptr [rip + .Llab_ok], 0
         xor eax, eax
         mov ecx, 8

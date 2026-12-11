@@ -8,13 +8,14 @@ typedef struct {
     int w, h;
     int ox, oy; /* the drawing coordinate of px[0] */
 } Pix;
-enum { LOOK_PLAIN, LOOK_LINK, LOOK_BOX, LOOK_MUTED, LOOK_PRIMARY, LOOK_DANGER, LOOK_DISCLOSE, LOOK_CHIP }; /* GWLP_USERDATA of a preference control */
+enum { LOOK_PLAIN, LOOK_LINK, LOOK_BOX, LOOK_MUTED, LOOK_PRIMARY, LOOK_DANGER, LOOK_DISCLOSE, LOOK_CHIP,
+       LOOK_WELL_TEXT, LOOK_WELL_MUTED, LOOK_ICON }; /* GWLP_USERDATA of a preference control */
 static const WCHAR kTextWidth[] = L"CapGo.text.width"; /* a switch's label, when its help button follows it */
 static const WCHAR kRowIcon[] = L"CapGo.row.icon";     /* optional 1-based tool/agent icon on a switch row */
 static const WCHAR kExpanded[] = L"CapGo.expanded";    /* non-null when a disclosure button is expanded */
 static struct {
-    COLORREF paper, rail, ink, slate, muted, field, selected, card, line, hairline, accent, sel_accent, on_accent, off, danger, nav_icon, chip_done_bg, chip_done_fg;
-    HBRUSH paper_brush, rail_brush, field_brush, card_brush;
+    COLORREF paper, rail, ink, slate, muted, field, well, selected, card, line, hairline, accent, sel_accent, on_accent, off, danger, nav_icon, chip_done_bg, chip_done_fg;
+    HBRUSH paper_brush, rail_brush, field_brush, card_brush, well_brush;
     HDC button_dc;
     HBITMAP button_bitmap;
     DWORD *button_bits;
@@ -22,7 +23,7 @@ static struct {
     Pix pix; /* where owner drawing lands now */
     bool painting;
     HFONT title, brand, heading, body, nav_sel, small, small_sel, mono;
-    HWND wave, hover, flip;
+    HWND wave, hover, flip, well_hover, well_error;
     Ripple ripple;
     double last_ink, flip_began;
     bool motion, high, dark, key_focus;
@@ -64,7 +65,7 @@ static void pref_palette(void)
     }
     style.dark = dark && !style.high;
     if (style.high) {
-        style.paper = style.card = style.field = GetSysColor(COLOR_WINDOW);
+        style.paper = style.card = style.field = style.well = GetSysColor(COLOR_WINDOW);
         style.rail = GetSysColor(COLOR_BTNFACE);
         style.ink = style.slate = style.nav_icon = GetSysColor(COLOR_WINDOWTEXT);
         style.muted = style.line = style.hairline = style.off = GetSysColor(COLOR_GRAYTEXT);
@@ -78,6 +79,7 @@ static void pref_palette(void)
         style.line = RGB(51, 65, 85);
         style.hairline = RGB(40, 53, 72);
         style.field = RGB(42, 55, 76);
+        style.well = RGB(19, 28, 46);
         style.off = RGB(71, 85, 105);
         style.ink = RGB(248, 250, 252);
         style.slate = RGB(248, 250, 252);
@@ -97,6 +99,7 @@ static void pref_palette(void)
         style.line = RGB(229, 229, 234);
         style.hairline = RGB(242, 242, 247);
         style.field = RGB(242, 242, 247);
+        style.well = RGB(250, 250, 252);
         style.off = RGB(209, 213, 219);
         style.ink = RGB(29, 29, 31);
         style.slate = RGB(15, 23, 42);
@@ -110,8 +113,8 @@ static void pref_palette(void)
         style.chip_done_bg = RGB(239, 246, 255);
         style.chip_done_fg = RGB(29, 78, 216);
     }
-    HBRUSH *brushes[] = {&style.paper_brush, &style.rail_brush, &style.field_brush, &style.card_brush};
-    COLORREF colors[] = {style.paper, style.rail, style.field, style.card};
+    HBRUSH *brushes[] = {&style.paper_brush, &style.rail_brush, &style.field_brush, &style.card_brush, &style.well_brush};
+    COLORREF colors[] = {style.paper, style.rail, style.field, style.card, style.well};
     for (int i = 0; i < COUNTOF(brushes); i++) {
         if (*brushes[i])
             DeleteObject(*brushes[i]);
@@ -637,6 +640,32 @@ static void draw_pref_button(HWND h, HDC dc)
                      : style.dark ? tone(style.muted, style.sel_accent, 110)
                                   : tone(style.muted, style.sel_accent, 100);
         text_in(dc, text, label, pfg, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    } else if (look == LOOK_ICON) {
+        COLORREF face = bg == style.card ? style.field : style.card;
+        if (enabled) {
+            if (pushed)
+                face = tone(face, style.ink, 30);
+            else if (hot)
+                face = tone(face, style.ink, 12);
+        }
+        float rad = (float)dip(h, 6);
+        COLORREF border = style.high ? style.ink
+                        : (enabled && hot) ? tone(style.line, style.ink, style.dark ? 45 : 30)
+                                           : style.line;
+        px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad, border);
+        px_round(1.f, 1.f, (float)r.right - 1.f, (float)r.bottom - 1.f, rad - 1.f, face);
+        ink_wave(h, dc, r, face);
+        int icon = (int)(INT_PTR)GetPropW(h, kRowIcon) - 1;
+        if (icon >= 0) {
+            int side = MINI(dip(h, 16), MAXI(dip(h, 12), MINI(r.right, r.bottom) - dip(h, 10)));
+            int ix = (r.right - side) / 2;
+            RECT glyph = {ix, 0, ix + side, r.bottom};
+            COLORREF ic_fg = style.high ? fg
+                           : !enabled   ? style.muted
+                           : hot        ? style.ink
+                                        : tone(bg, style.ink, style.dark ? 215 : 205);
+            pref_icon(glyph, icon, ic_fg);
+        }
     } else {
         bool danger = look == LOOK_DANGER;
         COLORREF face = bg == style.card ? style.field : style.card;
@@ -798,12 +827,26 @@ static LRESULT CALLBACK pref_button_proc(HWND h, UINT m, WPARAM w, LPARAM l, UIN
     if (m == WM_MOUSEMOVE && style.hover != h) {
         HWND old = style.hover;
         style.hover = h;
-        TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
+        DWORD flags = TME_LEAVE | (GetWindowLongPtrW(h, GWLP_USERDATA) == LOOK_ICON ? TME_HOVER : 0);
+        TRACKMOUSEEVENT t = {sizeof t, flags, h, HOVER_DEFAULT};
         TrackMouseEvent(&t);
         if (old)
             InvalidateRect(old, NULL, FALSE);
         InvalidateRect(h, NULL, FALSE);
     }
+    if (m == WM_MOUSEHOVER && GetWindowLongPtrW(h, GWLP_USERDATA) == LOOK_ICON) {
+        WCHAR tip[128];
+        if (GetWindowTextW(h, tip, COUNTOF(tip)) > 0)
+            show_tip(h, tip, false);
+    }
+    if (m == WM_SETFOCUS && style.key_focus && GetWindowLongPtrW(h, GWLP_USERDATA) == LOOK_ICON) {
+        WCHAR tip[128];
+        if (GetWindowTextW(h, tip, COUNTOF(tip)) > 0)
+            show_tip(h, tip, false);
+    }
+    if ((m == WM_MOUSELEAVE || m == WM_LBUTTONDOWN || m == WM_KILLFOCUS || m == WM_NCDESTROY) &&
+        tip_anchor == h && GetWindowLongPtrW(h, GWLP_USERDATA) == LOOK_ICON)
+        hide_tip();
     if (m == WM_MOUSELEAVE && style.hover == h) {
         style.hover = NULL;
         InvalidateRect(h, NULL, FALSE);

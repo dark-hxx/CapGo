@@ -347,6 +347,95 @@ static void check_toolbar(void)
           disk.toolbar.action_enabled == (all_act & ~(1u << TB_ACT_SAVE)) &&
           disk.toolbar.action_folded == (1u << TB_ACT_REC) && !disk.toolbar.fold,
           "Partial or repeated toolbar/action entries corrupted the order or fold setting");
+
+    /* Customizable toolbar shortcuts + dynamic Ctrl+1..9 order-following. */
+    click(PG_TOOLBAR, IDC_DEFAULTS);
+    ToolbarKeys tk;
+    toolbar_resolve_keys(&S.cfg.toolbar, &tk);
+    check(tk.tool[T_RECT].mod == MOD_CONTROL && tk.tool[T_RECT].vk == '1' &&
+          tk.tool[T_ELLIPSE].mod == MOD_CONTROL && tk.tool[T_ELLIPSE].vk == '2' &&
+          tk.tool[T_NUMBER].mod == MOD_CONTROL && tk.tool[T_NUMBER].vk == '9' &&
+          tk.tool[T_SPOT].vk == 0 && tk.tool[T_LENS].vk == 0 &&
+          (tk.tool_auto & (1u << T_RECT)) && !(tk.tool_auto & (1u << T_SPOT)) &&
+          tk.action[TB_ACT_PIN].mod == MOD_CONTROL && tk.action[TB_ACT_PIN].vk == 'T' &&
+          tk.action[TB_ACT_TRANSLATE].vk == 0,
+          "Default toolbar shortcuts did not resolve as expected");
+
+    /* Reordering updates dynamic Ctrl+1..9 for auto tools. */
+    tool_row_drag(list, 1, 0); /* Ellipse now row 0, Rect row 1 */
+    toolbar_resolve_keys(&S.cfg.toolbar, &tk);
+    check(tk.tool[T_ELLIPSE].vk == '1' && tk.tool[T_RECT].vk == '2',
+          "Dynamic Ctrl+1..9 did not follow toolbar reorder");
+
+    /* Customizing a tool pins its shortcut across reorders; auto tools flow around claimed Ctrl+2. */
+    ToolListState *lst = (ToolListState *)GetWindowLongPtrW(list, GWLP_USERDATA);
+    check(lst != NULL, "Tool list state missing");
+    check(toollist_try_bind(list, lst, 9, MOD_ALT, 'S'), "Customizing Spotlight to Alt+S failed");
+    check(toollist_try_bind(list, lst, 10, MOD_CONTROL, '2'), "Customizing Magnifier to Ctrl+2 failed");
+    toolbar_resolve_keys(&S.cfg.toolbar, &tk);
+    check(tk.tool[T_SPOT].mod == MOD_ALT && tk.tool[T_SPOT].vk == 'S' && !(tk.tool_auto & (1u << T_SPOT)) &&
+          tk.tool[T_LENS].mod == MOD_CONTROL && tk.tool[T_LENS].vk == '2' && !(tk.tool_auto & (1u << T_LENS)) &&
+          tk.tool[T_ELLIPSE].vk == '1' && tk.tool[T_RECT].vk == '3' && tk.tool[T_LINE].vk == '4',
+          "Custom tool shortcuts did not pin or re-flow auto Ctrl+1..9 around claimed Ctrl+2");
+    tool_row_drag(list, 9, 0); /* move Spotlight to row 0: custom Alt+S must stay pinned */
+    toolbar_resolve_keys(&S.cfg.toolbar, &tk);
+    check(tk.tool[T_SPOT].mod == MOD_ALT && tk.tool[T_SPOT].vk == 'S' && tk.tool[T_ELLIPSE].vk == '1',
+          "Reordering moved a customized tool back to auto Ctrl+1");
+
+    /* Explicit clear stops auto-assignment; single-item reset restores auto Ctrl+1..9. */
+    check(toollist_commit_key(list, lst, 1, true, (TbKey){0, 0}, false), "Clearing Ellipse shortcut failed");
+    toolbar_resolve_keys(&S.cfg.toolbar, &tk);
+    check(tk.tool[T_ELLIPSE].vk == 0 && (S.cfg.toolbar.tool_key_custom & (1u << T_ELLIPSE)) &&
+          tk.tool[T_RECT].vk == '1',
+          "Cleared tool still received an auto Ctrl+1..9 slot");
+    check(toollist_commit_key(list, lst, 1, false, (TbKey){0, 0}, false), "Resetting Ellipse to auto failed");
+    toolbar_resolve_keys(&S.cfg.toolbar, &tk);
+    check(tk.tool[T_ELLIPSE].vk == '1' && (tk.tool_auto & (1u << T_ELLIPSE)) &&
+          !(S.cfg.toolbar.tool_key_custom & (1u << T_ELLIPSE)),
+          "Single-item reset did not return tool to auto Ctrl+1..9");
+
+    /* Reserved & conflict rejection; right-side action customization & clear. */
+    check(!toollist_try_bind(list, lst, 1, MOD_CONTROL, 'C'), "Reserved Ctrl+C was accepted");
+    check(!toollist_try_bind(list, lst, 1, MOD_CONTROL, 'Z'), "Reserved Ctrl+Z was accepted");
+    check(!toollist_try_bind(list, lst, 1, MOD_ALT, 'S'), "Duplicate custom Alt+S was accepted");
+    ToolListState *alst = (ToolListState *)GetWindowLongPtrW(act_list, GWLP_USERDATA);
+    check(alst != NULL, "Action list state missing");
+    check(!toollist_try_bind(act_list, alst, TB_ACT_TRANSLATE, MOD_CONTROL, 'S'),
+          "Duplicate action Ctrl+S was accepted");
+    check(toollist_try_bind(act_list, alst, TB_ACT_TRANSLATE, MOD_CONTROL | MOD_SHIFT, 'T'),
+          "Customizing Translate shortcut failed");
+    check(toollist_commit_key(act_list, alst, TB_ACT_SAVE, true, (TbKey){0, 0}, false),
+          "Clearing Save shortcut failed");
+
+    /* INI roundtrip, legacy compatibility, and malformed entry resilience. */
+    config_load(&disk);
+    check((disk.toolbar.tool_key_custom & (1u << T_SPOT)) && disk.toolbar.tool_key[T_SPOT].mod == MOD_ALT &&
+          disk.toolbar.tool_key[T_SPOT].vk == 'S' &&
+          (disk.toolbar.tool_key_custom & (1u << T_LENS)) && disk.toolbar.tool_key[T_LENS].mod == MOD_CONTROL &&
+          disk.toolbar.tool_key[T_LENS].vk == '2' &&
+          (disk.toolbar.action_key_custom & (1u << TB_ACT_TRANSLATE)) &&
+          disk.toolbar.action_key[TB_ACT_TRANSLATE].mod == (MOD_CONTROL | MOD_SHIFT) &&
+          disk.toolbar.action_key[TB_ACT_TRANSLATE].vk == 'T' &&
+          (disk.toolbar.action_key_custom & (1u << TB_ACT_SAVE)) && disk.toolbar.action_key[TB_ACT_SAVE].vk == 0,
+          "Custom toolbar shortcuts did not survive INI save/load");
+
+    WritePrivateProfileStringW(L"CapGo", L"toolbar_tool_keys", L"bogus=Ctrl+Q,pen=badkey,mosaic=none,rect=F2", path);
+    WritePrivateProfileStringW(L"CapGo", L"toolbar_action_keys", L"bad=F5,pin=Alt+P,gif=none", path);
+    config_load(&disk);
+    check((disk.toolbar.tool_key_custom & (1u << T_MOSAIC)) && disk.toolbar.tool_key[T_MOSAIC].vk == 0 &&
+          (disk.toolbar.tool_key_custom & (1u << T_RECT)) && disk.toolbar.tool_key[T_RECT].vk == VK_F2 &&
+          !(disk.toolbar.tool_key_custom & (1u << T_PEN)) &&
+          (disk.toolbar.action_key_custom & (1u << TB_ACT_PIN)) && disk.toolbar.action_key[TB_ACT_PIN].mod == MOD_ALT &&
+          disk.toolbar.action_key[TB_ACT_PIN].vk == 'P' &&
+          (disk.toolbar.action_key_custom & (1u << TB_ACT_GIF)) && disk.toolbar.action_key[TB_ACT_GIF].vk == 0,
+          "Malformed toolbar shortcut entries corrupted valid ones");
+
+    click(PG_TOOLBAR, IDC_DEFAULTS);
+    config_load(&disk);
+    check(!disk.toolbar.tool_key_custom && !disk.toolbar.action_key_custom &&
+          disk.toolbar.action_key[TB_ACT_SAVE].mod == MOD_CONTROL && disk.toolbar.action_key[TB_ACT_SAVE].vk == 'S' &&
+          disk.toolbar.action_key[TB_ACT_TRANSLATE].vk == 0,
+          "Toolbar defaults reset did not restore default shortcuts");
     config_save(&S.cfg);
 }
 
@@ -363,6 +452,8 @@ static LRESULT CALLBACK test_daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return settings_read_toolbar_actions(&daemon_toolbar, (uint64_t)lp);
     if (m == WM_APP_PREFERENCES && wp == SETTINGS_TOOLBAR_MORE)
         return settings_read_toolbar_more(&daemon_toolbar, (uint64_t)lp);
+    if (m == WM_APP_PREFERENCES && wp == SETTINGS_TOOLBAR_KEY)
+        return toolbar_unpack_key(&daemon_toolbar, (uint64_t)lp);
     if (m == WM_APP_PREFERENCES && wp == IDC_OPEN_CAPTURE) {
         Config cfg;
         daemon_open_capture = lp && config_load(&cfg) && cfg.open_capture;
@@ -425,6 +516,7 @@ static void check_switch_latency(void)
         tool_row_toggle(list, 0);
         tool_row_drag(act_list, 1, 0);
         tool_row_toggle(act_list, 0);
+        toollist_commit_key(act_list, NULL, TB_ACT_TRANSLATE, true, (TbKey){MOD_ALT, 'T'}, false);
         check(now_ms() - toolbar_start < 1000, "Toolbar edits waited for the busy daemon");
         SetEvent(allow_reload);
         check(elapsed < 1000, "Switch waited for the busy daemon");
@@ -455,7 +547,10 @@ static void check_switch_latency(void)
           !(daemon_toolbar.action_enabled & (1u << TB_ACT_SAVE)) &&
           daemon_toolbar.action_folded == S.cfg.toolbar.action_folded &&
           !(daemon_toolbar.action_folded & (1u << TB_ACT_TRANSLATE)) &&
-          (daemon_toolbar.action_folded & (1u << TB_ACT_REC)) && !daemon_toolbar.fold,
+          (daemon_toolbar.action_folded & (1u << TB_ACT_REC)) && !daemon_toolbar.fold &&
+          (daemon_toolbar.action_key_custom & (1u << TB_ACT_TRANSLATE)) &&
+          daemon_toolbar.action_key[TB_ACT_TRANSLATE].mod == MOD_ALT &&
+          daemon_toolbar.action_key[TB_ACT_TRANSLATE].vk == 'T',
           "Daemon missed the saved toolbar or action edits");
     check(daemon_open_capture, "Daemon did not read the saved switch");
     check(daemon_debug_log, "Daemon did not receive debug_log switch on");
@@ -474,6 +569,7 @@ static void check_switch_latency(void)
     tool_row_fold_toggle(list, 6);
     tool_row_fold_toggle(act_list, TB_ACT_TRANSLATE);
     tool_row_fold_toggle(act_list, TB_ACT_REC);
+    toollist_commit_key(act_list, NULL, TB_ACT_TRANSLATE, false, (TbKey){0, 0}, false);
     CloseHandle(daemon_ready);
     CloseHandle(allow_reload);
 }
@@ -810,6 +906,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
     config_load(&pin_cfg);
     check(pin_cfg.pin_frame && IsDlgButtonChecked(S.page[PG_PIN], IDC_PIN_FRAME) == BST_CHECKED,
           "Pin defaults reset did not restore pin shadow and border switch");
+    config_set_pin_frame(false);
+    click(PG_PIN, IDC_PIN_TEXT);
+    config_load(&pin_cfg);
+    check(!pin_cfg.pin_frame, "Preferences overwrote external pin shadow and border change");
+    SendMessageW(window, WM_ACTIVATE, WA_ACTIVE, 0);
+    check(IsDlgButtonChecked(S.page[PG_PIN], IDC_PIN_FRAME) == BST_UNCHECKED,
+          "Pin shadow and border switch did not refresh after pin menu change");
+    click(PG_PIN, IDC_DEFAULTS);
+    config_load(&pin_cfg);
+    check(pin_cfg.pin_frame && pin_cfg.pin_text && IsDlgButtonChecked(S.page[PG_PIN], IDC_PIN_FRAME) == BST_CHECKED,
+          "Pin defaults reset did not restore external pin shadow and border change");
     choose(PG_RECORD, PREF_REC_FORMAT, REC_FMT_GIF);
     check(!IsWindowEnabled(GetDlgItem(S.page[PG_RECORD], PREF_AUDIO)), "GIF must disable audio selection");
     choose(PG_RECORD, PREF_FPS, 3);
@@ -823,14 +930,70 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
     check(IsWindowEnabled(GetDlgItem(S.page[PG_RECORD], PREF_AUDIO)), "MP4 must enable audio selection");
     config_load(&disk);
     check(disk.rec_audio == REC_AUD_BOTH, "Audio choice was not saved");
+    /* Unified storage-location picker checks across General, Capture, and Record. */
+    select_page(PG_GENERAL);
+    check(ctrl_visible(S.page[PG_GENERAL], IDC_INI_PATH) && ctrl_visible(S.page[PG_GENERAL], IDC_OPEN_INI) &&
+              ctrl_visible(S.page[PG_GENERAL], IDC_OPEN_DIR) &&
+              GetWindowLongPtrW(GetDlgItem(S.page[PG_GENERAL], IDC_OPEN_DIR), GWLP_USERDATA) == LOOK_ICON,
+          "General config location picker missing path well, open button, or folder icon button");
+    select_page(PG_CAPTURE);
+    HWND save_edit = GetDlgItem(S.page[PG_CAPTURE], IDC_SAVE_DIR);
+    check(ctrl_visible(S.page[PG_CAPTURE], IDC_SAVE_DIR) && ctrl_visible(S.page[PG_CAPTURE], IDC_SAVE_PICK) &&
+              ctrl_visible(S.page[PG_CAPTURE], PREF_SAVE_OPEN) &&
+              GetDlgItem(S.page[PG_CAPTURE], PREF_SCREEN_APPLY) == NULL &&
+              GetWindowLongPtrW(GetDlgItem(S.page[PG_CAPTURE], PREF_SAVE_OPEN), GWLP_USERDATA) == LOOK_ICON,
+          "Capture location picker missing unified controls or kept stale Apply button");
+    WCHAR test_dir[MAX_PATH], quoted_dir[MAX_PATH + 8];
+    lstrcpynW(test_dir, ini, COUNTOF(test_dir));
+    if (wcsrchr(test_dir, L'\\'))
+        *wcsrchr(test_dir, L'\\') = 0;
+    wsprintfW(quoted_dir, L"  \"%s\"  ", test_dir);
+    SetDlgItemTextW(S.page[PG_CAPTURE], IDC_SAVE_DIR, quoted_dir);
+    SendMessageW(save_edit, WM_KEYDOWN, VK_RETURN, 0);
+    config_load(&disk);
+    check(!lstrcmpW(disk.save_dir, test_dir) && !lstrcmpW(S.cfg.save_dir, test_dir),
+          "Capture location picker did not normalize quoted path on Enter");
+    SetDlgItemTextW(S.page[PG_CAPTURE], IDC_SAVE_DIR, L"Z:\\CapGo-missing-save-folder");
+    SendMessageW(save_edit, WM_KEYDOWN, VK_RETURN, 0);
+    check(!lstrcmpW(S.cfg.save_dir, test_dir) && style.well_error == save_edit,
+          "Invalid screenshot folder was accepted or did not flag error border");
+    SendMessageW(save_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    WCHAR restored_dir[MAX_PATH] = {0};
+    GetWindowTextW(save_edit, restored_dir, COUNTOF(restored_dir));
+    check(!lstrcmpW(restored_dir, test_dir) && style.well_error == NULL,
+          "Esc did not revert invalid screenshot folder or clear error border");
+    SetDlgItemTextW(S.page[PG_CAPTURE], IDC_SAVE_DIR, L"");
+    SendMessageW(save_edit, WM_KEYDOWN, VK_RETURN, 0);
+    config_load(&disk);
+    check(!*disk.save_dir && !*S.cfg.save_dir, "Clearing screenshot location did not reset to default");
+
+    select_page(PG_RECORD);
+    HWND rec_page = S.page[PG_RECORD];
+    HWND rec_edit = GetDlgItem(rec_page, IDC_REC_DIR);
+    check(ctrl_visible(rec_page, IDC_SAVE_LABEL) && !ctrl_visible(rec_page, IDC_REC_DIR) &&
+              ctrl_visible(rec_page, IDC_REC_PICK) && IsWindowEnabled(GetDlgItem(rec_page, IDC_REC_PICK)) &&
+              ctrl_visible(rec_page, PREF_REC_OPEN) &&
+              GetDlgItem(rec_page, PREF_REC_APPLY) == NULL,
+          "Record location picker Follow state mismatch");
+    int follow_h = S.page_height[PG_RECORD];
     click(PG_RECORD, PREF_CUSTOM);
-    check(S.custom && (GetWindowLongPtrW(GetDlgItem(S.page[PG_RECORD], IDC_REC_DIR), GWL_STYLE) & WS_VISIBLE),
-          "Custom recording directory did not become editable");
-    SetDlgItemTextW(S.page[PG_RECORD], IDC_REC_DIR, L"Z:\\CapGo-missing-test-folder");
-    click(PG_RECORD, PREF_REC_APPLY);
-    check(!*S.cfg.rec_dir, "Invalid recording folder was accepted");
+    WCHAR rec_init[MAX_PATH] = {0};
+    GetWindowTextW(rec_edit, rec_init, COUNTOF(rec_init));
+    check(S.custom && ctrl_visible(rec_page, IDC_REC_DIR) && !ctrl_visible(rec_page, IDC_SAVE_LABEL) &&
+              !lstrcmpW(rec_init, S.shared_path) && S.page_height[PG_RECORD] == follow_h,
+          "Custom recording directory did not swap cleanly in-place without height jump");
+    SetDlgItemTextW(rec_page, IDC_REC_DIR, L"Z:\\CapGo-missing-test-folder");
+    SendMessageW(rec_edit, WM_KEYDOWN, VK_RETURN, 0);
+    check(!*S.cfg.rec_dir && style.well_error == rec_edit, "Invalid recording folder was accepted");
+    SetDlgItemTextW(rec_page, IDC_REC_DIR, quoted_dir);
+    SendMessageW(rec_edit, WM_KEYDOWN, VK_RETURN, 0);
+    config_load(&disk);
+    check(S.custom && !lstrcmpW(disk.rec_dir, test_dir),
+          "Valid quoted recording folder did not persist on Enter");
     click(PG_RECORD, PREF_FOLLOW);
-    check(!S.custom && !*S.cfg.rec_dir, "Following screenshot folder did not clear recording override");
+    check(!S.custom && !*S.cfg.rec_dir && ctrl_visible(rec_page, IDC_SAVE_LABEL) &&
+              !ctrl_visible(rec_page, IDC_REC_DIR) && S.page_height[PG_RECORD] == follow_h,
+          "Following screenshot folder did not clear recording override cleanly");
     click(PG_PICKER, PREF_PICK_FMT + 60);
     config_load(&disk);
     check(!disk.color_hex, "Picker RGB choice was not saved");

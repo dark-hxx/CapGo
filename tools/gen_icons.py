@@ -265,6 +265,12 @@ ICONS = [
      '<path d="M16.5 3.5v3.5" />'
      '<rect x="4" y="7" width="7" height="9" rx="1.5" />'
      '<rect x="13" y="7" width="7" height="12" rx="1.5" />'),
+    ("IC_FOLDER_CLOSED", "folder",
+     '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />'),
+    ("IC_FILE", "file-text",
+     '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />'
+     '<path d="M14 2v4a2 2 0 0 0 2 2h4" />'
+     '<path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" />'),
 ]
 
 

@@ -22,6 +22,7 @@
 #define W_WM_CHAR 0x0102
 #define W_WM_SYSKEYDOWN 0x0104
 #define W_WM_SYSKEYUP 0x0105
+#define W_WM_SYSCHAR 0x0106
 #define W_WM_TIMER 0x0113
 #define W_WM_MOUSEMOVE 0x0200
 #define W_WM_LBUTTONDOWN 0x0201
@@ -44,6 +45,12 @@
 #define W_VK_RIGHT 0x27
 #define W_VK_DOWN 0x28
 #define W_VK_DELETE 0x2E
+#define W_VK_LWIN 0x5B
+#define W_VK_RWIN 0x5C
+#define W_MOD_ALT 1
+#define W_MOD_CONTROL 2
+#define W_MOD_SHIFT 4
+#define W_MOD_WIN 8
 #define W_CS_DBLCLKS 0x0008
 #define W_WS_POPUP 0x80000000
 #define W_WS_EX_TOPMOST 0x00000008
@@ -1282,24 +1289,44 @@ FUNC on_key
         PUSHREG rsi                     /* lp */
         PUSHREG rdi                     /* ctrl */
         PUSHREG r12                     /* shift */
-        ALLOC 56
+        PUSHREG r13                     /* mods (MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN) */
+        ALLOC 48
         ENDPROLOG
         mov ebx, ecx
         mov rsi, rdx
         cmp ebx, W_VK_ESCAPE
         je 0f
         mov byte ptr [rip + ov_esc_down], 0
-0:      mov ecx, W_VK_CONTROL
+0:      xor r13d, r13d
+        mov ecx, W_VK_CONTROL
         API GetKeyState
         xor edi, edi
         test ax, ax
         sets dil
-        mov ecx, W_VK_SHIFT
+        jns 1f
+        or r13d, W_MOD_CONTROL
+1:      mov ecx, W_VK_SHIFT
         API GetKeyState
         xor r12d, r12d
         test ax, ax
         sets r12b
-        cmp dword ptr [rip + g_log_enabled], 0
+        jns 1f
+        or r13d, W_MOD_SHIFT
+1:      mov ecx, W_VK_MENU
+        API GetKeyState
+        test ax, ax
+        jns 1f
+        or r13d, W_MOD_ALT
+1:      mov ecx, W_VK_LWIN
+        API GetKeyState
+        test ax, ax
+        js 2f
+        mov ecx, W_VK_RWIN
+        API GetKeyState
+        test ax, ax
+        jns 1f
+2:      or r13d, W_MOD_WIN
+1:      cmp dword ptr [rip + g_log_enabled], 0
         je .Lky_nolog
         mov ecx, ebx
         mov edx, edi
@@ -1351,52 +1378,20 @@ FUNC on_key
         jz .Lky_cancel
         call ov_more_hide
         jmp .Lky_refresh
-3:      cmp ebx, W_VK_RETURN
-        je .Lky_copy
-        cmp ebx, W_VK_DELETE
-        je .Lky_delete
-        cmp ebx, W_VK_BACK
-        je .Lky_delete
-        cmp ebx, W_VK_SHIFT
-        je .Lky_shift
-        lea eax, [rbx - W_VK_LEFT]
-        cmp eax, W_VK_DOWN - W_VK_LEFT
-        jbe .Lky_arrow
-        test edi, edi                   /* the rest are Ctrl shortcuts, except C while choosing */
-        jz .Lky_plain
-        cmp ebx, K_C
-        jne .Lky_notc
-        test r12d, r12d                 /* Ctrl+Shift+C: the text, not the picture */
-        jz .Lky_copy
-        mov ecx, ACT_OCR
-        jmp .Lky_finish
-.Lky_notc:
-        cmp ebx, K_S
-        je .Lky_save
-        cmp ebx, K_T
-        je .Lky_pin
-        cmp ebx, K_O
-        je .Lky_ocr
-        cmp ebx, K_L
-        je .Lky_long
-        cmp ebx, K_Z
-        je .Lky_undo
-        cmp ebx, K_Y
-        je .Lky_redo
-        cmp ebx, K_A
-        je .Lky_all
-        cmp ebx, K_G
-        je .Lky_gif
-        cmp ebx, K_R
-        je .Lky_size
-        lea eax, [rbx - K_1]            /* Ctrl+1..9: the tools */
-        cmp eax, 8
-        ja .Lky_ret
-        inc eax                         /* shortcut stays with its tool, even after reordering */
-        bt dword ptr [rip + tb_enabled], eax
-        jnc .Lky_ret                    /* leave the highlight alone if the tool is disabled */
+3:      mov ecx, ebx
+        mov edx, r13d
+        call ov_toolbar_hotkey
+        test eax, eax
+        jz .Lky_fixed
+        bt rsi, 30                      /* ignore auto-repeat for toolbar shortcuts */
+        jc .Lky_ret
+        mov ebx, eax
+        lea eax, [rbx - T_RECT]
+        cmp eax, T_LAST - T_RECT
+        ja .Lky_tb_act
         cmp dword ptr [rip + O + OV_DRAG], DR_NONE
         jne .Lky_ret
+        call ov_more_hide
         cmp dword ptr [rip + O + OV_PHASE], PH_SELECT
         jne .Lky_tool
         cmp byte ptr [rip + O + OV_LDOWN], 0    /* choosing: take the highlight first */
@@ -1412,32 +1407,97 @@ FUNC on_key
         lea rcx, [rsp + KY_R]
         call enter_edit
 .Lky_tool:
-        lea ecx, [rbx - K_0]
+        mov ecx, ebx
         cmp ecx, dword ptr [rip + O + OV_TOOL]
         je .Lky_refresh
         call set_tool
         jmp .Lky_refresh
+.Lky_tb_act:
+        call ov_more_hide
+        call ov_preview_hide
+        cmp ebx, B_OCR
+        je .Lky_ocr
+        cmp ebx, B_TRANSLATE
+        je .Lky_translate
+        cmp ebx, B_PRIVACY
+        je .Lky_privacy
+        mov ecx, ACT_PIN
+        cmp ebx, B_PIN
+        je .Lky_finish
+        mov ecx, ACT_SAVE
+        cmp ebx, B_SAVE
+        je .Lky_finish
+        mov ecx, ACT_OCR
+        cmp ebx, B_OCRCOPY
+        je .Lky_finish
+        mov ecx, ACT_LONG
+        cmp ebx, B_LONG
+        je .Lky_finish
+        mov ecx, ACT_RECORD
+        cmp ebx, B_REC
+        je .Lky_finish
+        mov ecx, ACT_GIF
+        cmp ebx, B_GIF
+        je .Lky_finish
+        jmp .Lky_ret
+.Lky_fixed:
+        test r13d, W_MOD_ALT | W_MOD_WIN
+        jnz .Lky_ret
+        cmp ebx, W_VK_RETURN
+        je .Lky_copy
+        cmp ebx, W_VK_DELETE
+        je .Lky_delete
+        cmp ebx, W_VK_BACK
+        je .Lky_delete
+        cmp ebx, W_VK_SHIFT
+        je .Lky_shift
+        lea eax, [rbx - W_VK_LEFT]
+        cmp eax, W_VK_DOWN - W_VK_LEFT
+        jbe .Lky_arrow
+        test edi, edi                   /* the rest are fixed Ctrl shortcuts, except C / WASD */
+        jz .Lky_plain
+        cmp ebx, K_C
+        jne .Lky_notc
+        test r12d, r12d
+        jz .Lky_copy
+        jmp .Lky_ret
+.Lky_notc:
+        cmp ebx, K_Z
+        je .Lky_undo
+        test r12d, r12d
+        jnz .Lky_ret
+        cmp ebx, K_Y
+        je .Lky_redo
+        cmp ebx, K_A
+        je .Lky_all
+        cmp ebx, K_R
+        je .Lky_size
+        jmp .Lky_ret
 .Lky_plain:
         cmp ebx, K_C
-        je .Lky_color
-        mov eax, W_VK_UP                /* W A S D: the arrows under the left hand */
+        jne 1f
+        test r12d, r12d
+        jz .Lky_color
+        jmp .Lky_ret
+1:      mov eax, W_VK_UP                /* W A S D: the arrows under the left hand */
         cmp ebx, K_W
-        je 1f
+        je 2f
         mov eax, W_VK_LEFT
         cmp ebx, K_A
-        je 1f
+        je 2f
         mov eax, W_VK_DOWN
         cmp ebx, K_S
-        je 1f
+        je 2f
         mov eax, W_VK_RIGHT
         cmp ebx, K_D
         jne .Lky_ret
-1:      mov ebx, eax
+2:      mov ebx, eax
         jmp .Lky_arrow
 .Lky_color:                             /* C while choosing: copy the color under the cursor */
         cmp dword ptr [rip + O + OV_PHASE], PH_SELECT
         jne .Lky_ret
-        add rsp, 56
+        add rsp, 48
+        pop r13
         pop r12
         pop rdi
         pop rsi
@@ -1449,35 +1509,20 @@ FUNC on_key
         mov byte ptr [rip + ov_esc_down], 1
         call ov_preview_hide
         jmp .Lky_ret
-.Lky_save:
-        mov ecx, ACT_SAVE
-        jmp .Lky_finish
-.Lky_pin:
-        mov ecx, ACT_PIN
-        jmp .Lky_finish
-.Lky_long:
-        mov ecx, ACT_LONG
-        jmp .Lky_finish
-.Lky_rec:
-        mov ecx, ACT_RECORD
-        jmp .Lky_finish
-.Lky_gif:
-        test r12d, r12d                 /* Ctrl+Shift+G: record as GIF */
-        jz .Lky_ret
-        mov ecx, ACT_GIF
-        jmp .Lky_finish
 .Lky_ocr:
-        test r12d, r12d
-        jz 1f
-        call ocr_privacy
-        jmp .Lky_refresh
-1:
         call ocr_panel                  /* the text panel, shown or hidden */
+        jmp .Lky_refresh
+.Lky_translate:
+        call ocr_translate
+        jmp .Lky_refresh
+.Lky_privacy:
+        call ocr_privacy
         jmp .Lky_refresh
 .Lky_copy:
         mov ecx, ACT_COPY
 .Lky_finish:
-        add rsp, 56
+        add rsp, 48
+        pop r13
         pop r12
         pop rdi
         pop rsi
@@ -1487,7 +1532,8 @@ FUNC on_key
         mov ecx, ebx
         mov edx, edi
         mov r8d, r12d
-        add rsp, 56
+        add rsp, 48
+        pop r13
         pop r12
         pop rdi
         pop rsi
@@ -1623,13 +1669,12 @@ FUNC on_key
         call redo
         jmp .Lky_refresh
 .Lky_size:                              /* Ctrl+R: the selection's position and size typed in */
-        test r12d, r12d                 /* Ctrl+Shift+R: a recording of it */
-        jnz .Lky_rec
         cmp dword ptr [rip + O + OV_DRAG], DR_NONE
         jne .Lky_ret
         cmp byte ptr [rip + O + OV_LDOWN], 0
         jne .Lky_ret
-        add rsp, 56
+        add rsp, 48
+        pop r13
         pop r12
         pop rdi
         pop rsi
@@ -1651,14 +1696,16 @@ FUNC on_key
         movups xmmword ptr [rip + O + OV_SEL], xmm0
         call sel_changed
 .Lky_refresh:
-        add rsp, 56
+        add rsp, 48
+        pop r13
         pop r12
         pop rdi
         pop rsi
         pop rbx
         jmp refresh
 .Lky_ret:
-        add rsp, 56
+        add rsp, 48
+        pop r13
         pop r12
         pop rdi
         pop rsi
@@ -1756,6 +1803,7 @@ ENDF
 #define C_MUP 15
 #define C_KEYUP 16
 #define C_KILLFOCUS 17
+#define C_SYSCHAR 18
 #define MSG_LIMIT 0x0216                /* the map's size: up to WM_CAPTURECHANGED; WM_DPICHANGED is above */
         .if MSG_LIMIT != W_WM_CAPTURECHANGED + 1
         .error "message map size"
@@ -1785,6 +1833,8 @@ ENDF
         .byte C_KEY
         .org .Lp_map + W_WM_SYSKEYUP
         .byte C_KEYUP
+        .org .Lp_map + W_WM_SYSCHAR
+        .byte C_SYSCHAR
         .org .Lp_map + W_WM_TIMER
         .byte C_TIMER
         .org .Lp_map + W_WM_MOUSEMOVE
@@ -2030,6 +2080,7 @@ ENDF
         .long .Lp_mup - .Lp_jt
         .long .Lp_keyup - .Lp_jt
         .long .Lp_killfocus - .Lp_jt
+        .long .Lp_zero - .Lp_jt
 
 /* ---- start-up ---------------------------------------------------------------------------- */
 
