@@ -124,6 +124,7 @@
 #define IDC_CLI_CAPTURE 257
 #define IDC_SHELF_ENABLED 258
 #define IDC_SHELF_AUTO 259
+#define IDC_PIN_FRAME 260
 #define IDC_REC_DIR_LABEL 172 /* where recordings go */
 #define IDC_REC_DIR 173
 #define IDC_REC_PICK 174

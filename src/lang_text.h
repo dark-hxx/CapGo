@@ -887,6 +887,10 @@ X(G_TRAY_HIDDEN,
 X(G_PIN_TOP,
   "贴图置顶", "貼圖置頂", "Keep pins on top", "ピンを常に手前に表示", "고정 이미지를 항상 위에",
   "Épingles toujours au premier plan", "Pins immer im Vordergrund", "Imágenes fijadas siempre visibles")
+X(G_PIN_FRAME,
+  "贴图阴影和边框", "貼圖陰影和邊框", "Pin shadow and border", "ピン留めの影と枠線",
+  "고정 이미지 그림자 및 테두리", "Ombre et bordure des épingles", "Schatten und Rahmen für Pins",
+  "Sombra y borde de imágenes fijadas")
 X(G_PIN_TEXT,
   "剪贴板文字贴图", "剪貼簿文字貼圖", "Pin clipboard text", "クリップボードのテキストをピン留めする",
   "클립보드의 텍스트 고정", "Épingler le texte du presse-papiers", "Text aus der Zwischenablage anheften",
@@ -1637,14 +1641,14 @@ X(P_GITHUB, "在 GitHub 查看项目", "在 GitHub 檢視專案", "View on GitHu
 X(P_GLOBAL, "全局快捷键", "全域快速鍵", "Global shortcuts", "グローバルショートカット", "전역 단축키", "Raccourcis globaux", "Globale Tastenkürzel", "Atajos globales")
 X(P_TOOLBAR, "标注工具栏", "標註工具列", "Annotation toolbar", "注釈ツールバー", "주석 도구 모음",
   "Barre d’annotation", "Anmerkungsleiste", "Barra de anotaciones")
-X(P_TOOLBAR_HINT, "拖动行或点击悬停时的上、下箭头可调整顺序；右侧直接切换“主栏 / 折叠 / 停用”（关闭折叠时为“显示 / 停用”）。点击上方预览图标可快速定位，主栏的保存固定在取消左侧。更改从下次截图生效。",
-  "拖曳列或點擊懸停時的上、下箭頭可調整順序；右側直接切換「主列 / 摺疊 / 停用」（關閉摺疊時為「顯示 / 停用」）。點擊上方預覽圖示可快速定位，主列的儲存固定在取消左側。變更從下次截圖生效。",
-  "Drag a row or use its hover up/down arrows to reorder. Pick Bar, More, or Off on the right (Show / Off when folding is off). Click a preview icon to jump to it. Save on the bar stays just before Cancel. Changes apply on the next capture.",
-  "行のドラッグやホバー時の上下矢印で順序を変更し、右側で「表示 / 格納 / オフ」を切り替えます（折りたたみオフ時は「表示 / オフ」）。上のプレビューアイコンをクリックすると該当項目へ移動します。バーの保存はキャンセルの直前に固定されます。次の撮影から適用されます。",
-  "행을 드래그하거나 호버 시 위/아래 화살표로 순서를 바꾸고, 오른쪽에서 '표시 / 접기 / 끄기'를 선택합니다(접기 해제 시 '표시 / 끄기'). 위 미리보기 아이콘을 클릭하면 해당 항목으로 이동합니다. 기본 도구 모음의 저장은 취소 바로 앞에 고정됩니다. 다음 캡처부터 적용됩니다.",
-  "Glissez une ligne ou utilisez ses flèches au survol pour réorganiser. Choisissez Barre, Plus ou Masqué à droite (Afficher / Masqué si non replié). Cliquez sur l’aperçu pour y accéder. Sauvegarder reste juste avant Annuler. Effectif à la prochaine capture.",
-  "Zum Sortieren ziehen oder Pfeile beim Überfahren nutzen; rechts Leiste, Mehr oder Aus wählen (ohne Einklappen: Anzeigen / Aus). Klick auf die Vorschau springt zum Eintrag. Speichern bleibt direkt vor Abbrechen. Gilt ab der nächsten Aufnahme.",
-  "Arrastra una fila o usa sus flechas al pasar el cursor para reordenar. Elige Barra, Más u Oculto a la derecha (Mostrar / Oculto sin contraer). Haz clic en la vista previa para ir al elemento. Guardar queda justo antes de Cancelar. Se aplica en la próxima captura.")
+X(P_TOOLBAR_HINT, "拖动行或点击悬停时的上、下箭头可调整顺序；点击右侧快捷键可自定义（Backspace 清除，Delete 恢复默认）；最右侧切换“主栏 / 折叠 / 停用”（关闭折叠时为“显示 / 停用”）。点击上方预览图标可快速定位，主栏的保存固定在取消左侧。更改从下次截图生效。",
+  "拖曳列或點擊懸停時的上、下箭頭可調整順序；點擊右側快速鍵可自訂（Backspace 清除，Delete 還原預設）；最右側切換「主列 / 摺疊 / 停用」（關閉摺疊時為「顯示 / 停用」）。點擊上方預覽圖示可快速定位，主列的儲存固定在取消左側。變更從下次截圖生效。",
+  "Drag a row or use its hover up/down arrows to reorder. Click a shortcut to customize it (Backspace clears, Delete resets). Pick Bar, More, or Off on the right (Show / Off when folding is off). Click a preview icon to jump to it. Save on the bar stays just before Cancel. Changes apply on the next capture.",
+  "行のドラッグやホバー時の上下矢印で順序を変更できます。ショートカットをクリックして編集（Backspace で解除、Delete で既定に戻す）、右側で「表示 / 格納 / オフ」を切り替えます（折りたたみオフ時は「表示 / オフ」）。上のプレビューアイコンから該当項目へ移動できます。バーの保存はキャンセルの直前に固定されます。次の撮影から適用されます。",
+  "행을 드래그하거나 호버 시 위/아래 화살표로 순서를 바꿉니다. 단축키를 클릭해 편집하고(Backspace 해제, Delete 기본값 복원), 오른쪽에서 '표시 / 접기 / 끄기'를 선택합니다(접기 해제 시 '표시 / 끄기'). 위 미리보기 아이콘을 클릭하면 해당 항목으로 이동합니다. 기본 도구 모음의 저장은 취소 바로 앞에 고정됩니다. 다음 캡처부터 적용됩니다.",
+  "Glissez une ligne ou utilisez ses flèches au survol pour réorganiser. Cliquez sur un raccourci pour le modifier (Retour arrière efface, Suppr réinitialise). Choisissez Barre, Plus ou Masqué à droite (Afficher / Masqué si non replié). Cliquez sur l’aperçu pour y accéder. Sauvegarder reste juste avant Annuler. Effectif à la prochaine capture.",
+  "Zum Sortieren ziehen oder Pfeile beim Überfahren nutzen. Auf ein Kürzel klicken zum Anpassen (Rücktaste löscht, Entf setzt zurück); rechts Leiste, Mehr oder Aus wählen (ohne Einklappen: Anzeigen / Aus). Klick auf die Vorschau springt zum Eintrag. Speichern bleibt direkt vor Abbrechen. Gilt ab der nächsten Aufnahme.",
+  "Arrastra una fila o usa sus flechas al pasar el cursor para reordenar. Haz clic en un atajo para editarlo (Retroceso borra, Supr restablece). Elige Barra, Más u Oculto a la derecha (Mostrar / Oculto sin contraer). Haz clic en la vista previa para ir al elemento. Guardar queda justo antes de Cancelar. Se aplica en la próxima captura.")
 X(P_TOOL_FOLD, "折叠工具栏", "摺疊工具列", "Fold toolbar", "ツールバーを折りたたむ", "도구 모음 접기",
   "Replier la barre d’outils", "Werkzeugleiste einklappen", "Contraer barra de herramientas")
 X(P_TOOLBAR_ACTIONS, "右侧功能按钮", "右側功能按鈕", "Right-side actions", "右側の機能ボタン", "오른쪽 기능 버튼",
@@ -1655,6 +1659,48 @@ X(P_TOOL_OFF, "停用", "停用", "Off", "オフ", "끄기", "Masqué", "Aus", "
 X(P_TOOL_SHOW, "显示", "顯示", "Show", "表示", "표시", "Afficher", "Anzeigen", "Mostrar")
 X(P_TOOL_PREVIEW, "实时预览", "即時預覽", "Live preview", "ライブプレビュー", "실시간 미리보기",
   "Aperçu en direct", "Live-Vorschau", "Vista previa")
+X(P_TOOL_KEY_HINT,
+  "按下快捷键 · Backspace 清除 · Delete 恢复默认 · Esc 取消",
+  "按下快速鍵 · Backspace 清除 · Delete 還原預設 · Esc 取消",
+  "Press shortcut · Backspace to clear · Delete to reset · Esc to cancel",
+  "キーを押してください · Backspace で解除 · Delete で既定 · Esc でキャンセル",
+  "단축키 입력 · Backspace 해제 · Delete 기본값 · Esc 취소",
+  "Appuyez sur un raccourci · Retour effacer · Suppr réinitialiser · Échap annuler",
+  "Kürzel drücken · Rücktaste löschen · Entf zurücksetzen · Esc abbrechen",
+  "Pulsa un atajo · Retroceso borrar · Supr restablecer · Esc cancelar")
+X(P_TOOL_KEY_CONFLICT,
+  "该快捷键已被“%s”占用。",
+  "此快速鍵已被「%s」佔用。",
+  "This shortcut is already used by \"%s\".",
+  "このショートカットは「%s」で使用されています。",
+  "이 단축키는 '%s'에서 이미 사용 중입니다.",
+  "Ce raccourci est déjà utilisé par « %s ».",
+  "Dieses Kürzel wird bereits von „%s“ verwendet.",
+  "Este atajo ya está asignado a «%s».")
+X(P_TOOL_KEY_RESERVED,
+  "该快捷键为截图内置快捷键，无法重新分配。",
+  "此快速鍵為截圖內建快速鍵，無法重新指派。",
+  "This shortcut is reserved by the capture overlay.",
+  "このショートカットはキャプチャの予約キーのため割り当てできません。",
+  "이 단축키는 캡처 내장 단축키이므로 변경할 수 없습니다.",
+  "Ce raccourci est réservé à l’écran de capture.",
+  "Dieses Kürzel ist für die Aufnahmeoberfläche reserviert.",
+  "Este atajo está reservado para la pantalla de captura.")
+X(P_TOOL_KEY_GLOBAL,
+  "注意：该快捷键与全局快捷键相同，截图时可能被全局快捷键优先响应。",
+  "注意：此快速鍵與全域快速鍵相同，截圖時可能由全域快速鍵優先回應。",
+  "Note: this matches a global shortcut, which may take priority during capture.",
+  "注意：グローバルショートカットと同じため、撮影中はグローバル側が優先される場合があります。",
+  "참고: 전역 단축키와 동일하여 캡처 중 전역 단축키가 우선 동작할 수 있습니다.",
+  "Remarque : ce raccourci coïncide avec un raccourci global qui peut rester prioritaire.",
+  "Hinweis: Dieses Kürzel entspricht einem globalen Kürzel, das Vorrang haben kann.",
+  "Nota: coincide con un atajo global que puede tener prioridad al capturar.")
+X(P_TOOL_KEY_EDIT, "自定义快捷键", "自訂快速鍵", "Customize shortcut", "ショートカットを編集", "단축키 지정",
+  "Modifier le raccourci", "Kürzel anpassen", "Personalizar atajo")
+X(P_TOOL_KEY_CLEAR, "清除快捷键", "清除快速鍵", "Clear shortcut", "ショートカットを解除", "단축키 해제",
+  "Effacer le raccourci", "Kürzel löschen", "Borrar atajo")
+X(P_TOOL_KEY_RESET, "恢复默认", "還原預設", "Reset to default", "既定に戻す", "기본값 복원",
+  "Réinitialiser", "Zurücksetzen", "Restablecer")
 X(P_INTERFACE, "外观", "外觀", "Appearance", "外観", "모양", "Apparence", "Darstellung", "Apariencia")
 X(P_PATH_INVALID, "请输入已有文件夹的完整路径。", "請輸入現有資料夾的完整路徑。", "Enter the full path of an existing folder.", "既存フォルダーのフルパスを入力してください。", "기존 폴더의 전체 경로를 입력하세요.", "Saisissez le chemin complet d’un dossier existant.", "Vollständigen Pfad eines vorhandenen Ordners eingeben.", "Introduzca la ruta completa de una carpeta existente.")
 X(P_PICKER, "取色器", "取色器", "Color picker", "スポイト", "색상 추출", "Pipette", "Farbpipette", "Cuentagotas")

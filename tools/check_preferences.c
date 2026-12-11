@@ -799,6 +799,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmd, int show)
     check(!privacy_cfg.privacy_whole_line && SendMessageW(privacy_mode, CB_GETCURSEL, 0, 0) == 0,
           "Capture defaults should restore keyword privacy mode");
     check_switch_latency();
+    select_page(PG_PIN);
+    check(IsDlgButtonChecked(S.page[PG_PIN], IDC_PIN_FRAME) == BST_CHECKED,
+          "Pin shadow and border switch should default to on");
+    click(PG_PIN, IDC_PIN_FRAME);
+    Config pin_cfg;
+    config_load(&pin_cfg);
+    check(!pin_cfg.pin_frame, "Pin shadow and border switch did not persist disabled state");
+    click(PG_PIN, IDC_DEFAULTS);
+    config_load(&pin_cfg);
+    check(pin_cfg.pin_frame && IsDlgButtonChecked(S.page[PG_PIN], IDC_PIN_FRAME) == BST_CHECKED,
+          "Pin defaults reset did not restore pin shadow and border switch");
     choose(PG_RECORD, PREF_REC_FORMAT, REC_FMT_GIF);
     check(!IsWindowEnabled(GetDlgItem(S.page[PG_RECORD], PREF_AUDIO)), "GIF must disable audio selection");
     choose(PG_RECORD, PREF_FPS, 3);

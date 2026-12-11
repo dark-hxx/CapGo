@@ -18,6 +18,9 @@
 #ifndef DWMWA_BORDER_COLOR
 #define DWMWA_BORDER_COLOR 34
 #endif
+#ifndef DWMWA_COLOR_NONE
+#define DWMWA_COLOR_NONE 0xFFFFFFFEu
+#endif
 
 #define PIN_COL_ACCENT      0x2563EBu
 #define PIN_COL_REST_LIGHT  0xCBD5E1u
@@ -29,7 +32,7 @@
 #define TIMER_LABEL 1
 #define TIMER_REST 2 /* the wheel has stopped zooming */
 #define WM_APP_OUTLINE (WM_APP + 7)
-enum { CM_COPY = 1, CM_SAVE, CM_OCR, CM_TO_SHELF, CM_RESET, CM_TOP_ALL, CM_TOP, CM_CLOSE, CM_CLOSE_ALL, CM_SETTINGS };
+enum { CM_COPY = 1, CM_SAVE, CM_OCR, CM_TO_SHELF, CM_RESET, CM_TOP_ALL, CM_TOP, CM_FRAME, CM_CLOSE, CM_CLOSE_ALL, CM_SETTINGS };
 
 typedef struct Pin {
     int id;
@@ -66,6 +69,7 @@ static struct {
     int count;
     int next_id;
     bool top_all; /* the setting: every pin above other windows */
+    bool frame;   /* the setting: show drop shadow and border */
     bool shelf_enabled;
     int shelf_max;
     int shelf_theme;
@@ -121,7 +125,7 @@ static void paint_outline(Pin *p, HDC dc, const RECT *rc);
 
 static void pin_sync_chrome(Pin *p, bool repaint_outline)
 {
-    if (!p || !p->hwnd)
+    if (!p || !p->hwnd || !P.frame)
         return;
     if (p->win11_round) {
         RECT rc;
@@ -141,6 +145,58 @@ static void pin_sync_chrome(Pin *p, bool repaint_outline)
             InvalidateRect(p->hwnd, NULL, FALSE);
         }
     }
+}
+
+static void pin_apply_frame(Pin *p, bool live)
+{
+    if (!p || !p->hwnd)
+        return;
+    HWND hw = p->hwnd;
+    if (live) {
+        LONG_PTR style = GetWindowLongPtrW(hw, GWL_STYLE);
+        LONG_PTR want = P.frame ? (style | WS_CAPTION) : (style & ~(LONG_PTR)WS_CAPTION);
+        if (want != style)
+            SetWindowLongPtrW(hw, GWL_STYLE, want);
+    }
+    DWORD ncrp = P.frame ? (DWORD)DWMNCRP_USEWINDOWSTYLE : (DWORD)DWMNCRP_DISABLED;
+    DwmSetWindowAttribute(hw, DWMWA_NCRENDERING_POLICY, &ncrp, sizeof ncrp);
+    MARGINS mg = {0, 0, 0, P.frame ? 1 : 0};
+    DwmExtendFrameIntoClientArea(hw, &mg);
+    if (P.frame) {
+        RECT wr;
+        GetWindowRect(hw, &wr);
+        int w = wr.right - wr.left, h = wr.bottom - wr.top;
+        DWORD corner = (w < 24 || h < 24) ? 1u : (w < 64 || h < 64) ? 3u : 2u; /* DWMWCP_ROUND on normal pins */
+        p->win11_round = SUCCEEDED(DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner));
+        p->corner_pref = p->win11_round ? corner : 1u;
+        COLORREF bc = pin_rgb(pin_border_rgb(p));
+        p->win11_border = SUCCEEDED(DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &bc, sizeof bc));
+        p->border_rgb = 0xFFFFFFFFu;
+        pin_sync_chrome(p, false);
+    } else {
+        DWORD corner = 1u; /* DWMWCP_DONOTROUND */
+        DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
+        p->win11_round = false;
+        p->corner_pref = 1u;
+        COLORREF bc = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &bc, sizeof bc);
+        p->win11_border = false;
+        p->border_rgb = 0xFFFFFFFFu;
+    }
+    if (live) {
+        SetWindowPos(hw, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        if (IsWindowVisible(hw))
+            InvalidateRect(hw, NULL, FALSE);
+    }
+}
+
+void pin_set_frame(bool on)
+{
+    if (P.frame == on)
+        return;
+    P.frame = on;
+    for (Pin *p = P.list; p; p = p->next)
+        pin_apply_frame(p, true);
 }
 
 void pin_set_shelf(bool enabled, int max_items, int theme)
@@ -302,6 +358,7 @@ static void pin_menu(Pin *p, POINT at)
     AppendMenuW(m, MF_STRING | (p->zoom == 1.f && p->alpha == 100 ? MF_GRAYED : 0), CM_RESET, T(PM_RESET));
     AppendMenuW(m, MF_STRING | (P.top_all ? MF_CHECKED : 0), CM_TOP_ALL, T(PM_TOP_ALL));
     AppendMenuW(m, MF_STRING | (p->top ? MF_CHECKED : 0), CM_TOP, T(PM_TOP));
+    AppendMenuW(m, MF_STRING | (P.frame ? MF_CHECKED : 0), CM_FRAME, T(G_PIN_FRAME));
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, CM_CLOSE, T(PM_CLOSE));
     AppendMenuW(m, MF_STRING, CM_CLOSE_ALL, T(M_CLOSE_PINS));
@@ -343,6 +400,10 @@ static void pin_menu(Pin *p, POINT at)
     case CM_TOP:
         p->top = !p->top;
         pin_layer(p);
+        break;
+    case CM_FRAME: /* the setting of the preferences, from here */
+        pin_set_frame(!P.frame);
+        config_set_pin_frame(P.frame);
         break;
     case CM_CLOSE: DestroyWindow(h); break;
     case CM_CLOSE_ALL: pin_close_all(); break;
@@ -447,6 +508,8 @@ static void paint_bottom_alpha(Pin *p, HDC dc, const RECT *rc)
  * alpha, which is how GDI paints, so that row is drawn from a pixel that has it. */
 static void paint_outline(Pin *p, HDC dc, const RECT *rc)
 {
+    if (!P.frame)
+        return;
     if (p->win11_border) {
         paint_bottom_alpha(p, dc, rc);
         return;
@@ -479,11 +542,11 @@ static bool compose_label(Pin *p, HDC dc, const RECT *rc)
     if (img_create(&tmp, part_w, part_h)) {
         if (all) {
             paint_picture(p, tmp.dc, rc);
-            if (!p->win11_border)
+            if (P.frame && !p->win11_border)
                 paint_outline(p, tmp.dc, rc);
         } else if (rc->right == p->img.w && rc->bottom == p->img.h) {
             BitBlt(tmp.dc, 0, 0, part_w, part_h, p->img.dc, part.left, part.top, SRCCOPY);
-            if (!p->win11_border &&
+            if (P.frame && !p->win11_border &&
                 (part.left == 0 || part.top == 0 || part.right == rc->right || part.bottom == rc->bottom)) {
                 SetViewportOrgEx(tmp.dc, -part.left, -part.top, NULL);
                 paint_outline(p, tmp.dc, rc);
@@ -494,7 +557,7 @@ static bool compose_label(Pin *p, HDC dc, const RECT *rc)
             SetStretchBltMode(tmp.dc, p->rough ? COLORONCOLOR : HALFTONE);
             SetBrushOrgEx(tmp.dc, -part.left, -part.top, NULL);
             StretchBlt(tmp.dc, 0, 0, rc->right, rc->bottom, p->img.dc, 0, 0, p->img.w, p->img.h, SRCCOPY);
-            if (!p->win11_border)
+            if (P.frame && !p->win11_border)
                 paint_outline(p, tmp.dc, rc);
             SetViewportOrgEx(tmp.dc, 0, 0, NULL);
         }
@@ -516,7 +579,7 @@ static bool compose_label(Pin *p, HDC dc, const RECT *rc)
         DeleteObject(f);
         GdiFlush();
 
-        if (part.bottom == rc->bottom && part_h > 0) {
+        if (P.frame && part.bottom == rc->bottom && part_h > 0) {
             uint32_t *last = tmp.px + (size_t)(part_h - 1) * (size_t)part_w;
             for (int x = 0; x < part_w; x++)
                 last[x] |= 0xFF000000u;
@@ -853,6 +916,7 @@ bool pin_init(HINSTANCE inst, HWND daemon)
     P.inst = inst;
     P.daemon = daemon;
     P.top_all = true; /* until the settings say otherwise */
+    P.frame = true;
     WNDCLASSW wc = {0};
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = pin_proc;
@@ -890,7 +954,8 @@ int pin_add_id(Img *img, int x, int y, bool at_cursor, RECT *out_rc)
         y = CLAMPI((int)c.y - h / 2, (int)wa.top, (int)wa.bottom - h);
     }
     /* WS_CAPTION (non-client area removed in WM_NCCALCSIZE) gives the native DWM shadow. */
-    HWND hw = CreateWindowExW((P.top_all ? WS_EX_TOPMOST : 0) | WS_EX_TOOLWINDOW, L"CapGo.pin", L"CapGo", WS_POPUP | WS_CAPTION, x, y, w,
+    DWORD style = WS_POPUP | (P.frame ? WS_CAPTION : 0);
+    HWND hw = CreateWindowExW((P.top_all ? WS_EX_TOPMOST : 0) | WS_EX_TOOLWINDOW, L"CapGo.pin", L"CapGo", style, x, y, w,
                               h, NULL, NULL, P.inst, p);
     if (!hw) {
         pin_free(p);
@@ -900,15 +965,7 @@ int pin_add_id(Img *img, int x, int y, bool at_cursor, RECT *out_rc)
     p->next = P.list;
     P.list = p;
     P.count++;
-    MARGINS mg = {0, 0, 0, 1};
-    DwmExtendFrameIntoClientArea(hw, &mg);
-    DWORD corner = (w < 24 || h < 24) ? 1u : (w < 64 || h < 64) ? 3u : 2u; /* DWMWCP_ROUND on normal pins */
-    p->win11_round = SUCCEEDED(DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner));
-    p->corner_pref = p->win11_round ? corner : 1u;
-    COLORREF bc = pin_rgb(pin_border_rgb(p));
-    p->win11_border = SUCCEEDED(DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &bc, sizeof bc));
-    p->border_rgb = 0xFFFFFFFFu;
-    pin_sync_chrome(p, false);
+    pin_apply_frame(p, false);
     BOOL still = TRUE; /* it is there at once: no opening or closing animation */
     DwmSetWindowAttribute(hw, DWMWA_TRANSITIONS_FORCEDISABLED, &still, sizeof still);
     SetPropW(hw, L"NonRudeHWND", (HANDLE)1);

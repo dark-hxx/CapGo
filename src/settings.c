@@ -1599,6 +1599,7 @@ bool settings_set_switch(Config *cfg, int id, bool on)
     case IDC_OPEN_CAPTURE: cfg->open_capture = on; break;
     case IDC_DEBUG_LOG: cfg->debug_log = on; break;
     case IDC_PIN_TOP: cfg->pin_top = on; break;
+    case IDC_PIN_FRAME: cfg->pin_frame = on; break;
     case IDC_PIN_TEXT: cfg->pin_text = on; break;
     case IDC_SHELF_ENABLED: cfg->shelf_enabled = on; break;
     case IDC_SHELF_AUTO: cfg->shelf_auto_capture = on; break;
@@ -1945,11 +1946,13 @@ static void page_command(HWND page, int id, int code, HWND ctl)
             refresh_toolbar_ui();
         } else if (page == S.page[PG_PIN]) {
             S.cfg.pin_top = d.pin_top;
+            S.cfg.pin_frame = d.pin_frame;
             S.cfg.pin_text = d.pin_text;
             S.cfg.shelf_enabled = d.shelf_enabled;
             S.cfg.shelf_auto_capture = d.shelf_auto_capture;
             S.cfg.shelf_max_items = d.shelf_max_items;
             CheckDlgButton(page, IDC_PIN_TOP, d.pin_top);
+            CheckDlgButton(page, IDC_PIN_FRAME, d.pin_frame);
             CheckDlgButton(page, IDC_PIN_TEXT, d.pin_text);
             show_shelf_options();
         } else if (page == S.page[PG_PICKER]) {
@@ -3262,7 +3265,7 @@ static void draw_tool_preview(HWND h, HDC dc)
     uint8_t bar_tools[T_LAST], bar_acts[TB_ACT_COUNT], more_items[T_LAST + TB_ACT_COUNT];
     bool more_act[T_LAST + TB_ACT_COUNT];
     int n_bt = 0, n_ba = 0, n_more = 0;
-    bool has_save = false;
+    bool has_pin = false, has_save = false;
 
     for (int i = 0; i < T_LAST; i++) {
         uint8_t t = S.cfg.toolbar.order[i];
@@ -3284,6 +3287,8 @@ static void draw_tool_preview(HWND h, HDC dc)
         if (fold_on && (S.cfg.toolbar.action_folded & bit)) {
             more_items[n_more] = a;
             more_act[n_more++] = true;
+        } else if (a == TB_ACT_PIN) {
+            has_pin = true;
         } else if (a == TB_ACT_SAVE) {
             has_save = true;
         } else {
@@ -3293,7 +3298,8 @@ static void draw_tool_preview(HWND h, HDC dc)
 
     /* Main bar button count + separators */
     int n_seps = (n_bt > 0 ? 1 : 0) + ((n_ba > 0 || n_more > 0) ? 1 : 0) + 1;
-    int n_btns = n_bt + 2 /* undo/redo */ + n_ba + (n_more > 0 ? 1 : 0) + (has_save ? 1 : 0) + 2 /* close/ok */;
+    int n_btns = n_bt + 2 /* undo/redo */ + n_ba + (n_more > 0 ? 1 : 0) + (has_pin ? 1 : 0) +
+                 (has_save ? 1 : 0) + 2 /* close/ok */;
     int avail = MAXI(dip(h, 80), (rc.right - rc.left) - dip(h, 24));
     int bs = dip(h, 24), sep_w = dip(h, 7), pad_x = dip(h, 8);
     while (bs > dip(h, 14) && n_btns * bs + n_seps * sep_w + 2 * pad_x > avail)
@@ -3375,20 +3381,24 @@ static void draw_tool_preview(HWND h, HDC dc)
         SetDCBrushColor(dc, style.line);
         FillRect(dc, &(RECT){sx, bar_y + dip(h, 7), sx + 1, bar_y + bh - dip(h, 7)}, GetStockObject(DC_BRUSH));
         cx += sep_w;
-        if (has_save) {
+        static const uint8_t finish_acts[] = {TB_ACT_PIN, TB_ACT_SAVE};
+        const bool finish_on[] = {has_pin, has_save};
+        for (int f = 0; f < 2; f++) {
+            if (!finish_on[f])
+                continue;
             RECT br = {cx, iy, cx + bs, iy + bs};
             int si = st->nslots;
             if (si < COUNTOF(st->slots)) {
                 st->slots[si].rc = br;
                 st->slots[si].actions = true;
-                st->slots[si].item = TB_ACT_SAVE;
+                st->slots[si].item = finish_acts[f];
                 st->nslots++;
             }
             if (st->hover_idx == si)
                 px_round((float)br.left + 1.f, (float)br.top + 1.f, (float)br.right - 1.f, (float)br.bottom - 1.f,
                          (float)dip(h, 5), hot_bg);
             RECT ib = {br.left + (bs - isz) / 2, br.top, br.left + (bs + isz) / 2, br.bottom};
-            pref_icon(ib, IC_SAVE, style.ink);
+            pref_icon(ib, finish_acts[f] == TB_ACT_PIN ? IC_PIN : IC_SAVE, style.ink);
             cx += bs;
         }
         for (int e = 0; e < 2; e++) {
@@ -4869,6 +4879,7 @@ static void populate_page(int i)
         break;
     case PG_PIN:
         CheckDlgButton(p, IDC_PIN_TOP, S.cfg.pin_top);
+        CheckDlgButton(p, IDC_PIN_FRAME, S.cfg.pin_frame);
         CheckDlgButton(p, IDC_PIN_TEXT, S.cfg.pin_text);
         SendDlgItemMessageW(p, PREF_SHELF_MAX, CB_RESETCONTENT, 0, 0);
         for (int k = 0; k < COUNTOF(shelf_max_presets); k++) {

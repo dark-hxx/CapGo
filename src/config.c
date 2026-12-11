@@ -94,6 +94,96 @@ void hotkey_format(UINT mod, UINT vk, WCHAR *out)
     lstrcatW(out, k);
 }
 
+TbKey toolbar_action_default_key(int act)
+{
+    switch (act) {
+    case TB_ACT_PIN:       return (TbKey){MOD_CONTROL, 'T'};
+    case TB_ACT_SAVE:      return (TbKey){MOD_CONTROL, 'S'};
+    case TB_ACT_TRANSLATE: return (TbKey){0, 0};
+    case TB_ACT_OCR:       return (TbKey){MOD_CONTROL, 'O'};
+    case TB_ACT_OCRCOPY:   return (TbKey){MOD_CONTROL | MOD_SHIFT, 'C'};
+    case TB_ACT_LONG:      return (TbKey){MOD_CONTROL, 'L'};
+    case TB_ACT_REC:       return (TbKey){MOD_CONTROL | MOD_SHIFT, 'R'};
+    case TB_ACT_GIF:       return (TbKey){MOD_CONTROL | MOD_SHIFT, 'G'};
+    case TB_ACT_PRIVACY:   return (TbKey){MOD_CONTROL | MOD_SHIFT, 'O'};
+    default:               return (TbKey){0, 0};
+    }
+}
+
+void toolbar_resolve_keys(const ToolbarLayout *layout, ToolbarKeys *out)
+{
+    memset(out, 0, sizeof *out);
+    unsigned used_digits = 0; /* bit (digit - 1) for claimed Ctrl+1..9 */
+    for (int act = 0; act < TB_ACT_COUNT; act++) {
+        TbKey k = layout->action_key[act];
+        out->action[act] = k;
+        if (k.mod == MOD_CONTROL && k.vk >= '1' && k.vk <= '9')
+            used_digits |= 1u << (k.vk - '1');
+    }
+    for (int tool = T_RECT; tool <= T_LAST; tool++) {
+        unsigned bit = 1u << tool;
+        if (layout->tool_key_custom & bit) {
+            TbKey k = layout->tool_key[tool];
+            out->tool[tool] = k;
+            if ((layout->enabled & bit) && k.mod == MOD_CONTROL && k.vk >= '1' && k.vk <= '9')
+                used_digits |= 1u << (k.vk - '1');
+        }
+    }
+    int next_digit = 0;
+    for (int i = 0; i < T_LAST; i++) {
+        int tool = layout->order[i];
+        if (tool < T_RECT || tool > T_LAST)
+            continue;
+        unsigned bit = 1u << tool;
+        if (!(layout->enabled & bit) || (layout->tool_key_custom & bit))
+            continue;
+        while (next_digit < 9 && (used_digits & (1u << next_digit)))
+            next_digit++;
+        if (next_digit >= 9)
+            break;
+        out->tool[tool] = (TbKey){MOD_CONTROL, (uint8_t)('1' + next_digit)};
+        out->tool_auto |= bit;
+        used_digits |= 1u << next_digit;
+        next_digit++;
+    }
+}
+
+uint64_t toolbar_pack_key(bool actions, int item, bool custom, TbKey key)
+{
+    return (actions ? 1ULL : 0ULL) | (((uint64_t)(item & 31)) << 1) | (custom ? (1ULL << 6) : 0ULL) |
+           (((uint64_t)(key.mod & 15)) << 7) | (((uint64_t)key.vk) << 11);
+}
+
+bool toolbar_unpack_key(ToolbarLayout *layout, uint64_t packed)
+{
+    bool actions = (packed & 1ULL) != 0;
+    int item = (int)((packed >> 1) & 31ULL);
+    bool custom = ((packed >> 6) & 1ULL) != 0;
+    TbKey key = {(uint8_t)((packed >> 7) & 15ULL), (uint8_t)((packed >> 11) & 255ULL)};
+    if (actions) {
+        if (item < 0 || item >= TB_ACT_COUNT)
+            return false;
+        if (custom) {
+            layout->action_key[item] = key;
+            layout->action_key_custom |= 1u << item;
+        } else {
+            layout->action_key[item] = toolbar_action_default_key(item);
+            layout->action_key_custom &= ~(1u << item);
+        }
+        return true;
+    }
+    if (item < T_RECT || item > T_LAST)
+        return false;
+    if (custom) {
+        layout->tool_key[item] = key;
+        layout->tool_key_custom |= 1u << item;
+    } else {
+        layout->tool_key[item] = (TbKey){0, 0};
+        layout->tool_key_custom &= ~(1u << item);
+    }
+    return true;
+}
+
 void config_defaults(Config *c)
 {
     memset(c, 0, sizeof *c);
@@ -114,11 +204,13 @@ void config_defaults(Config *c)
     for (int act = 0; act < TB_ACT_COUNT; act++) {
         c->toolbar.action_order[act] = (uint8_t)act;
         c->toolbar.action_enabled |= 1u << act;
+        c->toolbar.action_key[act] = toolbar_action_default_key(act);
     }
     c->toolbar.action_folded = (1u << TB_ACT_TRANSLATE) | (1u << TB_ACT_OCRCOPY) | (1u << TB_ACT_GIF);
     c->toolbar.fold = true;
     c->tray = true;
     c->pin_top = true;
+    c->pin_frame = true;
     c->pin_text = true;
     c->shelf_enabled = true;
     c->shelf_auto_capture = false;
@@ -445,6 +537,66 @@ static void save_toolbar_more(Str *s, const WCHAR *prefix, const WCHAR *const *n
     str_add(s, L"\r\n");
 }
 
+static WCHAR *trim_ws(WCHAR *s)
+{
+    while (*s == L' ' || *s == L'\t')
+        s++;
+    int n = lstrlenW(s);
+    while (n > 0 && (s[n - 1] == L' ' || s[n - 1] == L'\t'))
+        s[--n] = 0;
+    return s;
+}
+
+static void load_toolbar_keys(TbKey *keys, unsigned *custom_mask, const WCHAR *key, const WCHAR *const *names,
+                              int first, int last, const WCHAR *path)
+{
+    WCHAR list[512];
+    DWORD n = GetPrivateProfileStringW(L"CapGo", key, L"", list, COUNTOF(list), path);
+    if (!n || n == COUNTOF(list) - 1)
+        return;
+    for (WCHAR *entry = list, *next; entry; entry = next) {
+        next = wcschr(entry, L',');
+        if (next)
+            *next++ = 0;
+        WCHAR *eq = wcschr(entry, L'=');
+        if (!eq)
+            continue;
+        *eq++ = 0;
+        WCHAR *name = trim_ws(entry);
+        WCHAR *val = trim_ws(eq);
+        UINT mod = 0, vk = 0;
+        if (!hotkey_parse(val, &mod, &vk) || vk > 0xFFu || mod > 0x0Fu)
+            continue;
+        for (int id = first; id <= last; id++) {
+            if (arg_eq(name, names[id])) {
+                keys[id] = (TbKey){(uint8_t)mod, (uint8_t)vk};
+                *custom_mask |= 1u << id;
+                break;
+            }
+        }
+    }
+}
+
+static void save_toolbar_keys(Str *s, const WCHAR *prefix, const WCHAR *const *names, int first, int last,
+                              const TbKey *keys, unsigned custom_mask)
+{
+    if (!custom_mask)
+        return;
+    str_add(s, prefix);
+    bool sep = false;
+    for (int id = first; id <= last; id++) {
+        if (!(custom_mask & (1u << id)))
+            continue;
+        WCHAR k[40];
+        hotkey_format(keys[id].mod, keys[id].vk, k);
+        if (sep)
+            str_add(s, L",");
+        sep = true;
+        str_addf(s, L"%s=%s", names[id], k);
+    }
+    str_add(s, L"\r\n");
+}
+
 bool config_load(Config *c)
 {
     config_defaults(c);
@@ -469,10 +621,15 @@ bool config_load(Config *c)
     load_toolbar_more(&c->toolbar.action_folded, L"toolbar_actions_more", toolbar_action_names, 0, TB_ACT_COUNT - 1,
                       path);
     c->toolbar.fold = GetPrivateProfileIntW(L"CapGo", L"toolbar_fold", 1, path) != 0;
+    load_toolbar_keys(c->toolbar.tool_key, &c->toolbar.tool_key_custom, L"toolbar_tool_keys", toolbar_names,
+                      T_RECT, T_LAST, path);
+    load_toolbar_keys(c->toolbar.action_key, &c->toolbar.action_key_custom, L"toolbar_action_keys",
+                      toolbar_action_names, 0, TB_ACT_COUNT - 1, path);
     c->ocr_small = GetPrivateProfileIntW(L"CapGo", L"ocr_small", 0, path) == 1;
     c->privacy_whole_line = GetPrivateProfileIntW(L"CapGo", L"privacy_whole_line", 0, path) == 1;
     c->tray = GetPrivateProfileIntW(L"CapGo", L"tray", 1, path) != 0;
     c->pin_top = GetPrivateProfileIntW(L"CapGo", L"pin_top", 1, path) != 0;
+    c->pin_frame = GetPrivateProfileIntW(L"CapGo", L"pin_frame", 1, path) != 0;
     c->pin_text = GetPrivateProfileIntW(L"CapGo", L"pin_text", 1, path) != 0;
     c->shelf_enabled = GetPrivateProfileIntW(L"CapGo", L"shelf_enabled", 1, path) != 0;
     c->shelf_auto_capture = GetPrivateProfileIntW(L"CapGo", L"shelf_auto_capture", 0, path) != 0;
@@ -529,10 +686,10 @@ bool config_save(const Config *c)
         str_addf(&s, L"%s=%s\r\n", kHkKeys[id], k);
     }
     str_addf(&s, L"block_fullscreen=%d\r\nblock_apps=%s\r\n", c->block_fullscreen ? 1 : 0, c->block_apps);
-    str_addf(&s, L"capture=%s\r\ntray=%d\r\nauto_update=%d\r\npin_top=%d\r\npin_text=%d\r\n"
+    str_addf(&s, L"capture=%s\r\ntray=%d\r\nauto_update=%d\r\npin_top=%d\r\npin_frame=%d\r\npin_text=%d\r\n"
              L"shelf_enabled=%d\r\nshelf_auto_capture=%d\r\nshelf_max_items=%d\r\n",
              c->gdi ? L"gdi" : L"dxgi", c->tray ? 1 : 0, c->auto_update ? 1 : 0, c->pin_top ? 1 : 0,
-             c->pin_text ? 1 : 0, c->shelf_enabled ? 1 : 0, c->shelf_auto_capture ? 1 : 0,
+             c->pin_frame ? 1 : 0, c->pin_text ? 1 : 0, c->shelf_enabled ? 1 : 0, c->shelf_auto_capture ? 1 : 0,
              CLAMPI(c->shelf_max_items, 5, 100));
     str_addf(&s, L"ocr_small=%d\r\n", c->ocr_small);
     str_addf(&s, L"privacy_whole_line=%d\r\n", c->privacy_whole_line);
@@ -560,6 +717,10 @@ bool config_save(const Config *c)
     save_toolbar_more(&s, L"toolbar_actions_more=", toolbar_action_names, 0, TB_ACT_COUNT - 1,
                       c->toolbar.action_folded);
     str_addf(&s, L"toolbar_fold=%d\r\n", c->toolbar.fold ? 1 : 0);
+    save_toolbar_keys(&s, L"toolbar_tool_keys=", toolbar_names, T_RECT, T_LAST,
+                      c->toolbar.tool_key, c->toolbar.tool_key_custom);
+    save_toolbar_keys(&s, L"toolbar_action_keys=", toolbar_action_names, 0, TB_ACT_COUNT - 1,
+                      c->toolbar.action_key, c->toolbar.action_key_custom);
     WCHAR cross[16];
     wsprintfW(cross, L"%06X", (unsigned)c->cross_color);
     str_addf(&s,
@@ -619,6 +780,14 @@ void config_set_pin_top(bool on)
     Config c;
     config_load(&c); /* what the file says, not what a command line changed for this run */
     c.pin_top = on;
+    config_save(&c);
+}
+
+void config_set_pin_frame(bool on)
+{
+    Config c;
+    config_load(&c);
+    c.pin_frame = on;
     config_save(&c);
 }
 

@@ -119,7 +119,7 @@ void ov_toolbar_begin(void)
         tb_order[tb_count++] = B_UNDO;
         tb_order[tb_count++] = -1;
         tb_more_actions[tb_more_actions_count++] = B_REDO;
-        bool save = false;
+        bool pin = false, save = false;
         for (int i = 0; i < TB_ACT_COUNT; i++) {
             int act = D.cfg.toolbar.action_order[i];
             unsigned bit = 1u << act;
@@ -130,12 +130,16 @@ void ov_toolbar_begin(void)
                 continue;
             if (D.cfg.toolbar.action_folded & bit)
                 tb_more_actions[tb_more_actions_count++] = id;
+            else if (id == B_PIN)
+                pin = true;
             else if (id == B_SAVE)
                 save = true;
             else
                 tb_order[tb_count++] = id;
         }
         tb_order[tb_count++] = B_MORE; /* redo remains available even without other folded items */
+        if (pin)
+            tb_order[tb_count++] = B_PIN;
         if (save)
             tb_order[tb_count++] = B_SAVE;
         tb_order[tb_count++] = B_CLOSE;
@@ -151,17 +155,21 @@ void ov_toolbar_begin(void)
         tb_order[tb_count++] = B_UNDO;
         tb_order[tb_count++] = B_REDO;
         tb_order[tb_count++] = -1;
-        bool save = false;
+        bool pin = false, save = false;
         for (int i = 0; i < TB_ACT_COUNT; i++) {
             int act = D.cfg.toolbar.action_order[i];
             int id = kActionBtn[act];
             if (!(D.cfg.toolbar.action_enabled & (1u << act)))
                 continue;
-            if (id == B_SAVE)
+            if (id == B_PIN)
+                pin = true;
+            else if (id == B_SAVE)
                 save = true;
             else if (ocr_there || (id != B_OCR && id != B_OCRCOPY))
                 tb_order[tb_count++] = id;
         }
+        if (pin)
+            tb_order[tb_count++] = B_PIN;
         if (save)
             tb_order[tb_count++] = B_SAVE;
         tb_order[tb_count++] = B_CLOSE;
@@ -696,6 +704,7 @@ static void apply_config(const Config *in, bool force_keys)
             (shelf_changed && (id == HK_SHELF_TOGGLE || id == HK_SHELF_ADD)))
             hotkey_apply(id, c->mod[id], c->vk[id]);
     pin_top_all(c->pin_top);
+    pin_set_frame(c->pin_frame);
     pin_set_shelf(c->shelf_enabled, c->shelf_max_items, c->theme);
     shelf_sync_config(c->shelf_enabled, c->shelf_max_items, c->theme, D.once);
     if (c->gdi && gpu_enabled())
@@ -3523,6 +3532,8 @@ static LRESULT CALLBACK daemon_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             }
             if (id == IDC_PIN_TOP)
                 pin_top_all(on);
+            if (id == IDC_PIN_FRAME)
+                pin_set_frame(on);
             if (id == IDC_SHELF_ENABLED) {
                 pin_set_shelf(D.cfg.shelf_enabled, D.cfg.shelf_max_items, D.cfg.theme);
                 hotkey_apply(HK_SHELF_TOGGLE, D.hk[HK_SHELF_TOGGLE].mod, D.hk[HK_SHELF_TOGGLE].vk);

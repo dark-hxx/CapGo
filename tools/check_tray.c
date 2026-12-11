@@ -89,7 +89,7 @@ static void check_capture_toolbar(void)
     bool saved_ocr = ocr_there;
     static const int expected[] = {
         T_RECT, T_ELLIPSE, T_LINE, T_ARROW, T_PEN, T_MARKER, T_MOSAIC, T_TEXT,
-        -1, B_UNDO, -1, B_PIN, B_OCR, B_LONG, B_REC, B_PRIVACY, B_MORE, B_SAVE, B_CLOSE, B_OK
+        -1, B_UNDO, -1, B_OCR, B_LONG, B_REC, B_PRIVACY, B_MORE, B_PIN, B_SAVE, B_CLOSE, B_OK
     };
     for (int ocr = 0; ocr < 2; ocr++) {
         ocr_there = ocr != 0;
@@ -114,10 +114,21 @@ static void check_capture_toolbar(void)
         D.cfg.toolbar.folded = 0;
         D.cfg.toolbar.action_folded = 0;
         ov_toolbar_begin();
-        tray_check(tb_count <= TB_ITEMS && toolbar_index(B_MORE) == tb_count - 4 &&
+        tray_check(tb_count <= TB_ITEMS && toolbar_index(B_MORE) == tb_count - 5 &&
                    tb_more_actions_count == 1 && tb_more_actions[0] == B_REDO,
                    "More must still expose Redo when all configured items are unfolded");
 
+        D.cfg.toolbar.action_folded = 1u << TB_ACT_PIN;
+        ov_toolbar_begin();
+        tray_check(toolbar_index(B_PIN) < 0 && tb_more_actions_count == 2 &&
+                   tb_more_actions[1] == B_PIN, "Folding Pin lost its More-menu entry");
+
+        D.cfg.toolbar.action_enabled &= ~(1u << TB_ACT_PIN);
+        ov_toolbar_begin();
+        tray_check(toolbar_index(B_PIN) < 0 && tb_more_actions_count == 1,
+                   "Disabling Pin left a toolbar or More-menu entry");
+
+        D.cfg.toolbar.action_enabled |= 1u << TB_ACT_PIN;
         D.cfg.toolbar.action_folded = 1u << TB_ACT_SAVE;
         ov_toolbar_begin();
         tray_check(toolbar_index(B_SAVE) < 0 && tb_more_actions_count == 2 &&
@@ -132,8 +143,9 @@ static void check_capture_toolbar(void)
         D.cfg.toolbar.fold = false;
         ov_toolbar_begin();
         tray_check(tb_count <= TB_ITEMS && toolbar_index(B_MORE) < 0 && toolbar_index(B_REDO) >= 0 &&
-                   toolbar_index(B_SAVE) == tb_count - 3 && tb_more_tools_count == 0 && tb_more_actions_count == 0,
-                   "Expanded toolbar lost Redo or the Save/Cancel/Copy ending");
+                   toolbar_index(B_PIN) == tb_count - 4 && toolbar_index(B_SAVE) == tb_count - 3 &&
+                   tb_more_tools_count == 0 && tb_more_actions_count == 0,
+                   "Expanded toolbar lost Redo or the Pin/Save/Cancel/Copy ending");
         check_toolbar_hits();
 
         D.cfg.toolbar.enabled = 0;

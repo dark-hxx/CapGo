@@ -26,6 +26,17 @@ enum {
 };
 
 typedef struct {
+    uint8_t mod; /* MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN */
+    uint8_t vk;  /* Win32 virtual-key code; 0 = none */
+} TbKey;
+
+typedef struct {
+    TbKey tool[T_COUNT];              /* resolved T_RECT..T_LAST */
+    TbKey action[TB_ACT_COUNT];       /* resolved TB_ACT_* */
+    unsigned tool_auto;               /* bit 1 << tool ID: currently using dynamic Ctrl+1..9 */
+} ToolbarKeys;
+
+typedef struct {
     uint8_t order[T_LAST];            /* includes disabled tools, so enabling restores their position */
     unsigned enabled;                 /* bit 1 << tool ID */
     unsigned folded;                  /* bit 1 << tool ID: shown in More menu when fold is on */
@@ -33,6 +44,10 @@ typedef struct {
     unsigned action_enabled;          /* bit 1 << TB_ACT_* */
     unsigned action_folded;           /* bit 1 << TB_ACT_*: shown in More menu when fold is on */
     bool fold;                        /* fold overflow tools and secondary actions into the more menu */
+    TbKey tool_key[T_COUNT];          /* custom shortcuts for T_RECT..T_LAST when tool_key_custom bit set */
+    unsigned tool_key_custom;         /* bit 1 << tool ID: customized (vk 0 = explicitly cleared) */
+    TbKey action_key[TB_ACT_COUNT];   /* shortcuts for TB_ACT_* */
+    unsigned action_key_custom;       /* bit 1 << TB_ACT_*: differs from default */
 } ToolbarLayout;
 
 typedef struct {
@@ -40,6 +55,7 @@ typedef struct {
     bool gdi;                         /* GDI capture instead of DXGI */
     bool tray;                        /* show the notification-area icon */
     bool pin_top;                     /* every pin stays above other windows */
+    bool pin_frame;                   /* show drop shadow and border on pinned windows */
     bool pin_text;                    /* a clipboard that holds text and no picture can be pinned too */
     bool shelf_enabled;               /* top-edge pin shelf helper enabled */
     bool shelf_auto_capture;          /* automatically add copied/saved captures to the shelf */
@@ -77,6 +93,7 @@ void config_defaults(Config *c);             /* Snipaste-compatible: F1 / F3 / S
 bool config_load(Config *c);                 /* defaults + CapGo.ini if present */
 bool config_save(const Config *c);
 void config_set_pin_top(bool on);            /* that one setting, changed from a pin's menu: into the file */
+void config_set_pin_frame(bool on);          /* and pin shadow/border, changed from a pin's menu */
 void config_set_exit_ask(bool on);           /* and that one, from the question itself */
 void config_set_last_dir(const WCHAR *dir);  /* and the save dialog's folder, after it closed */
 void config_set_color_hex(bool on);          /* and the picker's HEX / RGB, from the picker */
@@ -96,3 +113,7 @@ int name_app(const WCHAR *app, WCHAR *out);
 
 bool hotkey_parse(const WCHAR *s, UINT *mod, UINT *vk); /* "Ctrl+Alt+A", "F1", "none" */
 void hotkey_format(UINT mod, UINT vk, WCHAR *out);      /* out: >= 40 chars; "none" if vk == 0 */
+TbKey toolbar_action_default_key(int act);
+void toolbar_resolve_keys(const ToolbarLayout *layout, ToolbarKeys *out);
+uint64_t toolbar_pack_key(bool actions, int item, bool custom, TbKey key);
+bool toolbar_unpack_key(ToolbarLayout *layout, uint64_t packed);
