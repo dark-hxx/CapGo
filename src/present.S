@@ -20,8 +20,8 @@
 #define K_FORMAT_BGRA 87                /* DXGI_FORMAT_B8G8R8A8_UNORM */
 #define K_ALPHA_PREMULTIPLIED 1         /* DXGI_ALPHA_MODE_PREMULTIPLIED */
 #define K_ALPHA_IGNORE 3                /* DXGI_ALPHA_MODE_IGNORE */
-#define K_DIM_PIXEL 0x70000000          /* alpha 112: 56% of the screen shows through */
-#define K_FRAME_PIXEL 0xFF1A8CFF        /* ACCENT, opaque */
+#define K_DIM_PIXEL 0x5C05080F          /* alpha 92: cool slate rgba(15,23,42,0.36) premultiplied */
+#define K_FRAME_PIXEL 0xFF2563EB        /* ACCENT, opaque */
 #define K_LOAD_LIBRARY_SEARCH_SYSTEM32 0x800
 #define BOX_LEFT 0                      /* D3D11_BOX */
 #define BOX_TOP 4

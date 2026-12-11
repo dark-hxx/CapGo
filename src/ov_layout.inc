@@ -11,7 +11,7 @@
 #define TIMER_CARET                  2
 #define TIMER_PREVIEW                3
 #define WM_APP_SNAP_READY            (WM_APP + 5) /* from snap.c's thread: elements were found */
-#define ACCENT                       0x1A8CFF
+#define ACCENT                       0x2563EB
 #define MAX_WINS                     1024
 #define MAX_CHAIN                    16
 #define DETECT_CONTROLS              0 /* what is offered under the mouse: windows and their child windows, */

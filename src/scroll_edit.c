@@ -11,6 +11,7 @@
 #include <dwmapi.h>
 #include <math.h>
 #include <windowsx.h>
+#include <xmmintrin.h>
 
 #define SE_CLASS L"CapGo.scrolledit"
 #define SE_VIEW_CLASS L"CapGo.scrolledit.view"
@@ -87,40 +88,73 @@ static struct {
     POINT te_img_pt;
     bool te_cancel, te_committing;
     bool closing;
-    HFONT ui_font;
-    int ui_font_px;
+    HFONT ui_font, mono_font;
+    int ui_font_px, mono_font_px;
 } SE;
 
 typedef struct {
     uint32_t rail, paper, card, line, hover, down, pill_bg;
     uint32_t ink, muted, disabled;
-    uint32_t accent, accent_hover, accent_down, sel_bg, sel_fg, on_accent;
+    uint32_t accent, accent_hover, accent_down, ok, ok_hover, ok_down, sel_bg, sel_fg, on_accent;
 } SeTheme;
 
 static SeTheme se_theme(void)
 {
     if (ui_pal == kPalDark) {
         return (SeTheme){
-            .rail = 0x252527u, .paper = 0x1C1C1Eu, .card = 0x2C2C2Eu, .line = 0x3A3A3Cu,
-            .hover = 0x3A3A3Du, .down = 0x48484Cu, .pill_bg = 0x363639u,
-            .ink = 0xF5F5F7u, .muted = 0x98989Du, .disabled = 0x626266u,
-            .accent = 0x0A84FFu, .accent_hover = 0x2492FFu, .accent_down = 0x006FE0u,
-            .sel_bg = 0x1E3F63u, .sel_fg = 0x8CC8FFu, .on_accent = 0xFFFFFFu,
+            .rail = 0x0F172Au, .paper = 0x0B1120u, .card = 0x1E293Bu, .line = 0x334155u,
+            .hover = 0x334155u, .down = 0x475569u, .pill_bg = 0x334155u,
+            .ink = 0xF8FAFCu, .muted = 0x94A3B8u, .disabled = 0x475569u,
+            .accent = 0x2563EBu, .accent_hover = 0x3B82F6u, .accent_down = 0x1D4ED8u,
+            .ok = 0x16A34Au, .ok_hover = 0x22C55Eu, .ok_down = 0x15803Du,
+            .sel_bg = 0x1E3A8Au, .sel_fg = 0x93C5FDu, .on_accent = 0xFFFFFFu,
         };
     }
     return (SeTheme){
-        .rail = 0xEDEDF0u, .paper = 0xF5F5F7u, .card = 0xFFFFFFu, .line = 0xE5E5EAu,
-        .hover = 0xEFEFF4u, .down = 0xE2E2E8u, .pill_bg = 0xF0F0F4u,
-        .ink = 0x1D1D1Fu, .muted = 0x86868Bu, .disabled = 0xC4C4C8u,
-        .accent = 0x007AFFu, .accent_hover = 0x006BE0u, .accent_down = 0x005EC4u,
-        .sel_bg = 0xE2F0FFu, .sel_fg = 0x005FB8u, .on_accent = 0xFFFFFFu,
+        .rail = 0xF1F5F9u, .paper = 0xE2E8F0u, .card = 0xFFFFFFu, .line = 0xCBD5E1u,
+        .hover = 0xF1F5F9u, .down = 0xE2E8F0u, .pill_bg = 0xF1F5F9u,
+        .ink = 0x0F172Au, .muted = 0x64748Bu, .disabled = 0x94A3B8u,
+        .accent = 0x2563EBu, .accent_hover = 0x1D4ED8u, .accent_down = 0x1E40AFu,
+        .ok = 0x16A34Au, .ok_hover = 0x15803Du, .ok_down = 0x166534u,
+        .sel_bg = 0xDBEAFEu, .sel_fg = 0x2563EBu, .on_accent = 0xFFFFFFu,
     };
+}
+
+static float se_sqrtf(float x)
+{
+    return x > 0.f ? _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x))) : 0.f;
+}
+
+static uint32_t blend_rgb(uint32_t dst, uint32_t src, int a)
+{
+    if (a <= 0)
+        return dst & 0x00FFFFFFu;
+    if (a >= 255)
+        return src & 0x00FFFFFFu;
+    int ia = 255 - a;
+    int r = (((dst >> 16) & 255) * ia + ((src >> 16) & 255) * a + 127) / 255;
+    int g = (((dst >> 8) & 255) * ia + ((src >> 8) & 255) * a + 127) / 255;
+    int b = ((dst & 255) * ia + (src & 255) * a + 127) / 255;
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+static float sdf_rr(float px, float py, float cx, float cy, float hx, float hy, float rad)
+{
+    float ax = px - cx;
+    if (ax < 0.f) ax = -ax;
+    float ay = py - cy;
+    if (ay < 0.f) ay = -ay;
+    float qx = ax - (hx - rad), qy = ay - (hy - rad);
+    float mx = qx > 0.f ? qx : 0.f, my = qy > 0.f ? qy : 0.f;
+    float mxy = qx > qy ? qx : qy;
+    if (mxy > 0.f) mxy = 0.f;
+    return se_sqrtf(mx * mx + my * my) + mxy - rad;
 }
 
 static void fill_rrect(const Surf *s, RECT r, int rad, uint32_t col)
 {
     int w = r.right - r.left, h = r.bottom - r.top;
-    if (w <= 0 || h <= 0)
+    if (w <= 0 || h <= 0 || !s || !s->px)
         return;
     if (rad <= 0) {
         d_fill(s, r, col);
@@ -129,20 +163,61 @@ static void fill_rrect(const Surf *s, RECT r, int rad, uint32_t col)
     int maxr = MINI(w, h) / 2;
     if (rad > maxr)
         rad = maxr;
-    d_fill(s, (RECT){r.left, r.top + rad, r.right, r.bottom - rad}, col);
-    d_fill(s, (RECT){r.left + rad, r.top, r.right - rad, r.top + rad}, col);
-    d_fill(s, (RECT){r.left + rad, r.bottom - rad, r.right - rad, r.bottom}, col);
+    int x0 = MAXI(r.left, s->clip.left), y0 = MAXI(r.top, s->clip.top);
+    int x1 = MINI(r.right, s->clip.right), y1 = MINI(r.bottom, s->clip.bottom);
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    float cx = (float)(r.left + r.right) * 0.5f;
+    float cy = (float)(r.top + r.bottom) * 0.5f;
+    float hx = (float)w * 0.5f, hy = (float)h * 0.5f;
     float fr = (float)rad;
-    d_disc(s, (float)r.left + fr, (float)r.top + fr, fr, col, 255);
-    d_disc(s, (float)r.right - fr, (float)r.top + fr, fr, col, 255);
-    d_disc(s, (float)r.left + fr, (float)r.bottom - fr, fr, col, 255);
-    d_disc(s, (float)r.right - fr, (float)r.bottom - fr, fr, col, 255);
+    for (int y = y0; y < y1; y++) {
+        uint32_t *row = s->px + (size_t)(y - s->oy) * s->stride - s->ox;
+        float py = (float)y + 0.5f;
+        for (int x = x0; x < x1; x++) {
+            float d = sdf_rr((float)x + 0.5f, py, cx, cy, hx, hy, fr);
+            if (d <= -0.5f) {
+                row[x] = col & 0x00FFFFFFu;
+            } else if (d < 0.5f) {
+                int a = CLAMPI((int)lroundf((0.5f - d) * 255.f), 0, 255);
+                row[x] = blend_rgb(row[x], col, a);
+            }
+        }
+    }
 }
 
 static void card_rrect(const Surf *s, RECT r, int rad, uint32_t fill, uint32_t border)
 {
-    fill_rrect(s, r, rad, border);
-    fill_rrect(s, rect_inflate(r, -1), MAXI(0, rad - 1), fill);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (w <= 0 || h <= 0 || !s || !s->px)
+        return;
+    int maxr = MINI(w, h) / 2;
+    if (rad > maxr)
+        rad = maxr;
+    int x0 = MAXI(r.left, s->clip.left), y0 = MAXI(r.top, s->clip.top);
+    int x1 = MINI(r.right, s->clip.right), y1 = MINI(r.bottom, s->clip.bottom);
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    float cx = (float)(r.left + r.right) * 0.5f;
+    float cy = (float)(r.top + r.bottom) * 0.5f;
+    float hx = (float)w * 0.5f, hy = (float)h * 0.5f;
+    float fr = (float)rad;
+    for (int y = y0; y < y1; y++) {
+        uint32_t *row = s->px + (size_t)(y - s->oy) * s->stride - s->ox;
+        float py = (float)y + 0.5f;
+        for (int x = x0; x < x1; x++) {
+            float d = sdf_rr((float)x + 0.5f, py, cx, cy, hx, hy, fr);
+            if (d <= -1.5f) {
+                row[x] = fill & 0x00FFFFFFu;
+            } else if (d <= -0.5f) {
+                int ba = CLAMPI((int)lroundf((d + 1.5f) * 255.f), 0, 255);
+                row[x] = blend_rgb(fill, border, ba);
+            } else if (d < 0.5f) {
+                int a = CLAMPI((int)lroundf((0.5f - d) * 255.f), 0, 255);
+                row[x] = blend_rgb(row[x], border, a);
+            }
+        }
+    }
 }
 
 static int se_px(float v) { return MAXI(1, (int)lroundf(v * SE.s)); }
@@ -174,6 +249,19 @@ static HFONT ensure_ui_font(void)
         SE.ui_font_px = sz;
     }
     return SE.ui_font ? SE.ui_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+}
+
+static HFONT ensure_mono_font(void)
+{
+    int sz = se_px(11);
+    if (!SE.mono_font || SE.mono_font_px != sz) {
+        if (SE.mono_font)
+            DeleteObject(SE.mono_font);
+        SE.mono_font = CreateFontW(-sz, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+        SE.mono_font_px = sz;
+    }
+    return SE.mono_font ? SE.mono_font : ensure_ui_font();
 }
 
 static void anno_clear(SeAnno *a)
@@ -364,6 +452,10 @@ static void draw_one_anno(const Surf *dst, const Surf *orig_s, HDC dc, const SeA
     case SE_T_MOSAIC: {
         RECT r = rect_corners(a->a, a->b);
         d_mosaic(dst, orig_s, r, kBlock[a->size_idx]);
+        if (SE.drawing && a == &SE.live) {
+            int thick = MAXI(1, (int)lroundf(1.5f / (SE.zoom > 0.f ? SE.zoom : 1.f)));
+            d_frame(dst, r, thick, 0x2563EBu);
+        }
         break;
     }
     case SE_T_NUMBER: {
@@ -570,10 +662,10 @@ static void layout_header(void)
     int zw = se_px(136);
     HDC dc = GetDC(NULL);
     if (dc) {
-        HGDIOBJ old = SelectObject(dc, ensure_ui_font());
+        HGDIOBJ old = SelectObject(dc, ensure_mono_font());
         SIZE sz = {0};
         if (GetTextExtentPoint32W(dc, ztxt, lstrlenW(ztxt), &sz))
-            zw = MAXI(se_px(110), (int)sz.cx + se_px(24));
+            zw = MAXI(se_px(116), (int)sz.cx + se_px(24));
         SelectObject(dc, old);
         ReleaseDC(NULL, dc);
     }
@@ -630,7 +722,7 @@ static void paint_header(HWND h)
     d_fill(&s, (RECT){0, 0, w, hh}, th.rail);
     d_fill(&s, (RECT){0, hh - 1, w, hh}, th.line);
 
-    int card_rad = se_px(8), btn_rad = se_px(6);
+    int card_rad = se_px(10), btn_rad = se_px(7);
     card_rrect(&s, SE.card_left, card_rad, th.card, th.line);
     card_rrect(&s, SE.card_right, card_rad, th.card, th.line);
     card_rrect(&s, SE.card_style, card_rad, th.card, th.line);
@@ -658,7 +750,7 @@ static void paint_header(HWND h)
             bool dis = (id == SE_B_UNDO && SE.nann == 0) || (id == SE_B_REDO && SE.nann >= SE.n_all);
             bool hov = !dis && SE.hover == id, dn = hov && SE.down == id;
             if (id == SE_B_OK) {
-                fill_rrect(&s, r, btn_rad, dn ? th.accent_down : hov ? th.accent_hover : th.accent);
+                fill_rrect(&s, r, btn_rad, dn ? th.ok_down : hov ? th.ok_hover : th.ok);
             } else if (hov) {
                 fill_rrect(&s, r, btn_rad, dn ? th.down : th.hover);
             }
@@ -672,7 +764,7 @@ static void paint_header(HWND h)
             int si = id - SE_B_SIZE0;
             bool act = SE.size_idx == si, hov = SE.hover == id, dn = hov && SE.down == id;
             if (act || hov)
-                fill_rrect(&s, r, se_px(5), act ? th.sel_bg : dn ? th.down : th.hover);
+                fill_rrect(&s, r, se_px(6), act ? th.sel_bg : dn ? th.down : th.hover);
             float cx = (float)(r.left + r.right) * 0.5f, cy = (float)(r.top + r.bottom) * 0.5f;
             float rad = (float)se_px(si == 0 ? 2.6f : si == 1 ? 4.6f : 6.8f);
             d_disc(&s, cx, cy, rad, act ? th.sel_fg : th.ink, 255);
@@ -705,6 +797,7 @@ static void paint_header(HWND h)
     }
     WCHAR ztxt[64];
     wsprintfW(ztxt, L"%d%% \x00B7 %d \x00D7 %d", (int)lroundf(SE.zoom * 100.f), SE.w, SE.h);
+    SelectObject(SE.hdr_buf.dc, ensure_mono_font());
     SetTextColor(SE.hdr_buf.dc, cref(SE.hover == SE_B_ZOOM ? th.sel_fg : th.muted));
     DrawTextW(SE.hdr_buf.dc, ztxt, -1, &SE.zoom_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     SelectObject(SE.hdr_buf.dc, old);
@@ -893,7 +986,7 @@ static void paint_view(HWND h)
             GdiFlush();
         }
     }
-    d_frame(&vp, (RECT){ox - 1, oy - 1, ox + dw + 1, oy + dh + 1}, 1, th.line);
+    d_frame(&vp, (RECT){ox - 1, oy - 1, ox + dw + 1, oy + dh + 1}, 1, SE.drawing ? th.accent : th.line);
     BitBlt(win, 0, 0, vw, vh, SE.vp_buf.dc, 0, 0, SRCCOPY);
     EndPaint(h, &ps);
 }
@@ -1266,6 +1359,8 @@ static LRESULT CALLBACK se_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         img_destroy(&SE.hdr_buf);
         if (SE.ui_font)
             DeleteObject(SE.ui_font);
+        if (SE.mono_font)
+            DeleteObject(SE.mono_font);
         if (SE.icon_big)
             DestroyIcon(SE.icon_big);
         if (SE.icon_small)

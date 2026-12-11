@@ -15,6 +15,16 @@
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
 #endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+
+#define PIN_COL_ACCENT      0x2563EBu
+#define PIN_COL_REST_LIGHT  0xCBD5E1u
+#define PIN_COL_REST_DARK   0x334155u
+#define PIN_HUD_BG          0x0F172Au
+#define PIN_HUD_BORDER      0x334155u
+#define PIN_HUD_TEXT        0xF8FAFCu
 
 #define TIMER_LABEL 1
 #define TIMER_REST 2 /* the wheel has stopped zooming */
@@ -35,6 +45,11 @@ typedef struct Pin {
     bool esc_down;
     bool rough;    /* shrunk while the wheel turns: stretched the fast way until it rests */
     bool shelf_over;
+    bool hovered;
+    bool win11_round;
+    bool win11_border;
+    DWORD corner_pref;
+    uint32_t border_rgb;
     int saving;    /* save dialogs open for this pin */
     RECT label_rc; /* what the label covers; empty: none shows */
     float label_s; /* the scale label_rc was measured at */
@@ -85,21 +100,78 @@ void pin_top_all(bool on)
         pin_layer(p);
 }
 
+static COLORREF pin_rgb(uint32_t c)
+{
+    return RGB((c >> 16) & 0xFFu, (c >> 8) & 0xFFu, c & 0xFFu);
+}
+
+static bool pin_is_active(const Pin *p)
+{
+    return p->hovered || p->drag || GetForegroundWindow() == p->hwnd;
+}
+
+static uint32_t pin_border_rgb(const Pin *p)
+{
+    if (pin_is_active(p))
+        return PIN_COL_ACCENT;
+    return theme_is_dark(P.shelf_theme) ? PIN_COL_REST_DARK : PIN_COL_REST_LIGHT;
+}
+
+static void paint_outline(Pin *p, HDC dc, const RECT *rc);
+
+static void pin_sync_chrome(Pin *p, bool repaint_outline)
+{
+    if (!p || !p->hwnd)
+        return;
+    if (p->win11_round) {
+        RECT rc;
+        GetClientRect(p->hwnd, &rc);
+        DWORD want_corner = (rc.right < 24 || rc.bottom < 24) ? 1u : (rc.right < 64 || rc.bottom < 64) ? 3u : 2u;
+        if (want_corner != p->corner_pref &&
+            SUCCEEDED(DwmSetWindowAttribute(p->hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &want_corner, sizeof want_corner)))
+            p->corner_pref = want_corner;
+    }
+    uint32_t col = pin_border_rgb(p);
+    if (col != p->border_rgb) {
+        p->border_rgb = col;
+        if (p->win11_border) {
+            COLORREF bc = pin_rgb(col);
+            DwmSetWindowAttribute(p->hwnd, DWMWA_BORDER_COLOR, &bc, sizeof bc);
+        } else if (repaint_outline && IsWindowVisible(p->hwnd)) {
+            InvalidateRect(p->hwnd, NULL, FALSE);
+        }
+    }
+}
+
 void pin_set_shelf(bool enabled, int max_items, int theme)
 {
+    bool theme_changed = P.shelf_theme != theme;
     P.shelf_enabled = enabled;
     P.shelf_max = max_items;
     P.shelf_theme = theme;
+    if (theme_changed) {
+        for (Pin *p = P.list; p; p = p->next)
+            pin_sync_chrome(p, true);
+    }
 }
 
 static Pin *pin_of(HWND h) { return (Pin *)GetWindowLongPtrW(h, GWLP_USERDATA); }
 
 static float pin_scale(Pin *p) { return (float)GetDpiForWindow(p->hwnd) / 96.f; }
 
-static HFONT label_font(float s)
+static bool text_is_ascii(const WCHAR *s)
 {
-    return CreateFontW(-(int)lroundf(12.f * s), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, T(FONT));
+    for (; *s; s++)
+        if ((unsigned)*s > 0x7Fu)
+            return false;
+    return true;
+}
+
+static HFONT label_font(float s, const WCHAR *text)
+{
+    const WCHAR *face = (text && text_is_ascii(text)) ? L"Consolas" : T(FONT);
+    return CreateFontW(-(int)lroundf(11.5f * s), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
 }
 
 /* Stretched the fast way, which gives other pixels straight onto the window than into a bitmap. */
@@ -119,17 +191,29 @@ static void flash_label(Pin *p, const WCHAR *text)
 {
     lstrcpynW(p->label, text, COUNTOF(p->label));
     float s = pin_scale(p);
-    int pad = (int)lroundf(6.f * s);
+    int pad_x = MAXI(4, (int)lroundf(10.f * s));
+    int pad_y = MAXI(2, (int)lroundf(4.f * s));
     HDC dc = GetDC(p->hwnd);
-    HFONT f = label_font(s);
+    HFONT f = label_font(s, p->label);
     HGDIOBJ of = SelectObject(dc, f);
     SIZE sz = {0, 0};
     GetTextExtentPoint32W(dc, p->label, lstrlenW(p->label), &sz);
     SelectObject(dc, of);
     DeleteObject(f);
     ReleaseDC(p->hwnd, dc);
+
+    RECT cr;
+    GetClientRect(p->hwnd, &cr);
+    int cw = MAXI(1, cr.right);
+    int ch = MAXI(1, cr.bottom);
+    int pw = MINI(cw, (int)sz.cx + pad_x * 2);
+    int ph = MINI(ch, (int)sz.cy + pad_y * 2);
+    int mg = (int)lroundf(8.f * s);
+    int x0 = (pw + mg * 2 <= cw) ? mg : MAXI(0, (cw - pw) / 2);
+    int y0 = (ph + mg * 2 <= ch) ? mg : MAXI(0, (ch - ph) / 2);
+
     RECT was = p->label_rc;
-    p->label_rc = (RECT){0, 0, sz.cx + pad * 2, sz.cy + pad};
+    p->label_rc = (RECT){x0, y0, x0 + pw, y0 + ph};
     p->label_s = s;
     SetTimer(p->hwnd, TIMER_LABEL, 900, NULL);
     label_changed(p, rect_union(was, p->label_rc));
@@ -147,6 +231,7 @@ static void set_zoom(Pin *p, float z, POINT anchor)
     int nx = anchor.x - (int)lroundf(fx * (float)nw), ny = anchor.y - (int)lroundf(fy * (float)nh);
     p->zoom = z;
     SetWindowPos(p->hwnd, NULL, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+    pin_sync_chrome(p, false);
     if (nw != wr.right - wr.left || nh != wr.bottom - wr.top) {
         p->rough = nw < p->img.w && SetTimer(p->hwnd, TIMER_REST, 120, NULL);
         InvalidateRect(p->hwnd, NULL, FALSE);
@@ -276,14 +361,103 @@ static void paint_picture(Pin *p, HDC dc, const RECT *rc)
     }
 }
 
+static void pin_sdf_round(Img *buf, RECT r, float radius, float ring, uint32_t col, int alpha)
+{
+    if (!buf || !buf->px || rect_empty(&r) || alpha <= 0)
+        return;
+    int x0 = MAXI(0, (int)r.left);
+    int y0 = MAXI(0, (int)r.top);
+    int x1 = MINI(buf->w, (int)r.right);
+    int y1 = MINI(buf->h, (int)r.bottom);
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    float cx = (float)(r.left + r.right) * 0.5f;
+    float cy = (float)(r.top + r.bottom) * 0.5f;
+    float hx = (float)(r.right - r.left) * 0.5f;
+    float hy = (float)(r.bottom - r.top) * 0.5f;
+    radius = fmaxf(0.f, fminf(radius, fminf(hx, hy)));
+    uint32_t sr = (col >> 16) & 0xFFu, sg = (col >> 8) & 0xFFu, sb = col & 0xFFu;
+
+    for (int y = y0; y < y1; y++) {
+        uint32_t *row = buf->px + (size_t)y * (size_t)buf->w;
+        for (int x = x0; x < x1; x++) {
+            float qx = fabsf((float)x + 0.5f - cx) - (hx - radius);
+            float qy = fabsf((float)y + 0.5f - cy) - (hy - radius);
+            float d = (qx <= 0.f && qy <= 0.f)
+                    ? (fmaxf(qx, qy) - radius)
+                    : (sqrtf(fmaxf(qx, 0.f) * fmaxf(qx, 0.f) + fmaxf(qy, 0.f) * fmaxf(qy, 0.f)) - radius);
+            float cover = fmaxf(0.f, fminf(1.f, 0.5f - d));
+            if (ring > 0.f)
+                cover -= fmaxf(0.f, fminf(1.f, 0.5f - d - ring));
+            if (cover <= 0.002f)
+                continue;
+            int a = (int)lroundf(cover * (float)alpha);
+            if (a >= 255) {
+                row[x] = 0xFF000000u | (col & 0xFFFFFFu);
+            } else if (a > 0) {
+                uint32_t dst = row[x];
+                int inv = 255 - a;
+                uint32_t dr = (dst >> 16) & 0xFFu, dg = (dst >> 8) & 0xFFu, db = dst & 0xFFu;
+                uint32_t rr = (dr * (uint32_t)inv + sr * (uint32_t)a + 127u) / 255u;
+                uint32_t rg = (dg * (uint32_t)inv + sg * (uint32_t)a + 127u) / 255u;
+                uint32_t rb = (db * (uint32_t)inv + sb * (uint32_t)a + 127u) / 255u;
+                row[x] = 0xFF000000u | (rr << 16) | (rg << 8) | rb;
+            }
+        }
+    }
+}
+
+static void paint_bottom_alpha(Pin *p, HDC dc, const RECT *rc)
+{
+    int w = rc->right, h = rc->bottom;
+    if (w <= 0 || h <= 0)
+        return;
+    if (w == p->img.w && h == p->img.h) {
+        uint32_t *row = mem_alloc((size_t)w * sizeof *row);
+        if (!row)
+            return;
+        const uint32_t *src = p->img.px + (size_t)(h - 1) * (size_t)p->img.w;
+        for (int x = 0; x < w; x++)
+            row[x] = src[x] | 0xFF000000u;
+        BITMAPINFO bi = {{sizeof(BITMAPINFOHEADER), w, -1, 1, 32, BI_RGB}};
+        SetStretchBltMode(dc, COLORONCOLOR);
+        StretchDIBits(dc, 0, h - 1, w, 1, 0, 0, w, 1, row, &bi, DIB_RGB_COLORS, SRCCOPY);
+        mem_free(row);
+        return;
+    }
+    Img row = {0};
+    if (!img_create(&row, w, 1))
+        return;
+    SetViewportOrgEx(row.dc, 0, -(h - 1), NULL);
+    SetStretchBltMode(row.dc, enlarged(p, rc) || p->rough ? COLORONCOLOR : HALFTONE);
+    SetBrushOrgEx(row.dc, 0, -(h - 1), NULL);
+    StretchBlt(row.dc, 0, 0, w, h, p->img.dc, 0, 0, p->img.w, p->img.h, SRCCOPY);
+    GdiFlush();
+    for (int x = 0; x < w; x++)
+        row.px[x] |= 0xFF000000u;
+    BITMAPINFO bi = {{sizeof(BITMAPINFOHEADER), w, -1, 1, 32, BI_RGB}};
+    SetStretchBltMode(dc, COLORONCOLOR);
+    StretchDIBits(dc, 0, h - 1, w, 1, 0, 0, w, 1, row.px, &bi, DIB_RGB_COLORS, SRCCOPY);
+    img_destroy(&row);
+}
+
 /* An outline, so a pin stands out from what is behind it: the accent color on the pin in use. Its last row
  * is where the frame reaches into the window (for the shadow). DWM shows the frame through pixels without
  * alpha, which is how GDI paints, so that row is drawn from a pixel that has it. */
 static void paint_outline(Pin *p, HDC dc, const RECT *rc)
 {
-    uint32_t c = GetForegroundWindow() == p->hwnd ? 0xFF1A8CFF : 0xFF808080;
-    HBRUSH edge = CreateSolidBrush(RGB(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF));
+    if (p->win11_border) {
+        paint_bottom_alpha(p, dc, rc);
+        return;
+    }
+    uint32_t c = 0xFF000000u | pin_border_rgb(p);
+    HBRUSH edge = CreateSolidBrush(pin_rgb(c));
     FrameRect(dc, rc, edge);
+    if (pin_is_active(p) && rc->right > 4 && rc->bottom > 4) {
+        RECT inner = {rc->left + 1, rc->top + 1, rc->right - 1, rc->bottom - 1};
+        FrameRect(dc, &inner, edge);
+    }
     DeleteObject(edge);
     BITMAPINFO bi = {{sizeof(BITMAPINFOHEADER), 1, 1, 1, 32, BI_RGB}};
     SetStretchBltMode(dc, COLORONCOLOR); /* HALFTONE drops the alpha */
@@ -294,34 +468,63 @@ static void paint_outline(Pin *p, HDC dc, const RECT *rc)
  * What is painted afterwards goes around what was composed; false when nothing is left for it. */
 static bool compose_label(Pin *p, HDC dc, const RECT *rc)
 {
+    RECT pill = rect_isect(p->label_rc, *rc);
+    if (rect_empty(&pill))
+        return true;
+
     bool all = enlarged(p, rc), more = true;
-    RECT part = all ? *rc : p->label_rc;
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, part.right, part.bottom);
-    if (mem && bmp) {
-        HGDIOBJ old = SelectObject(mem, bmp);
+    RECT part = all ? *rc : pill;
+    int part_w = part.right - part.left, part_h = part.bottom - part.top;
+    Img tmp = {0};
+    if (img_create(&tmp, part_w, part_h)) {
         if (all) {
-            paint_picture(p, mem, rc);
-            paint_outline(p, mem, rc);
+            paint_picture(p, tmp.dc, rc);
+            if (!p->win11_border)
+                paint_outline(p, tmp.dc, rc);
+        } else if (rc->right == p->img.w && rc->bottom == p->img.h) {
+            BitBlt(tmp.dc, 0, 0, part_w, part_h, p->img.dc, part.left, part.top, SRCCOPY);
+            if (!p->win11_border &&
+                (part.left == 0 || part.top == 0 || part.right == rc->right || part.bottom == rc->bottom)) {
+                SetViewportOrgEx(tmp.dc, -part.left, -part.top, NULL);
+                paint_outline(p, tmp.dc, rc);
+                SetViewportOrgEx(tmp.dc, 0, 0, NULL);
+            }
+        } else {
+            SetViewportOrgEx(tmp.dc, -part.left, -part.top, NULL);
+            SetStretchBltMode(tmp.dc, p->rough ? COLORONCOLOR : HALFTONE);
+            SetBrushOrgEx(tmp.dc, -part.left, -part.top, NULL);
+            StretchBlt(tmp.dc, 0, 0, rc->right, rc->bottom, p->img.dc, 0, 0, p->img.w, p->img.h, SRCCOPY);
+            if (!p->win11_border)
+                paint_outline(p, tmp.dc, rc);
+            SetViewportOrgEx(tmp.dc, 0, 0, NULL);
         }
-        HFONT f = label_font(p->label_s);
-        HGDIOBJ of = SelectObject(mem, f);
-        HBRUSH br = CreateSolidBrush(RGB(32, 32, 32));
-        FillRect(mem, &p->label_rc, br);
-        DeleteObject(br);
-        SetBkMode(mem, TRANSPARENT);
-        SetTextColor(mem, RGB(255, 255, 255));
-        DrawTextW(mem, p->label, -1, &p->label_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        SelectObject(mem, of);
+        GdiFlush();
+
+        RECT local = {pill.left - part.left, pill.top - part.top, pill.right - part.left, pill.bottom - part.top};
+        float rad = fminf(6.f * p->label_s,
+                          fminf((float)(local.right - local.left), (float)(local.bottom - local.top)) * 0.5f);
+        pin_sdf_round(&tmp, local, rad, 0.f, PIN_HUD_BG, 244);
+        pin_sdf_round(&tmp, local, rad, 1.f, PIN_HUD_BORDER, 220);
+
+        HFONT f = label_font(p->label_s, p->label);
+        HGDIOBJ of = SelectObject(tmp.dc, f);
+        SetBkMode(tmp.dc, TRANSPARENT);
+        SetTextColor(tmp.dc, pin_rgb(PIN_HUD_TEXT));
+        RECT tr = local;
+        DrawTextW(tmp.dc, p->label, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(tmp.dc, of);
         DeleteObject(f);
-        BitBlt(dc, 0, 0, part.right, part.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        more = ExcludeClipRect(dc, 0, 0, part.right, part.bottom) != NULLREGION;
+        GdiFlush();
+
+        if (part.bottom == rc->bottom && part_h > 0) {
+            uint32_t *last = tmp.px + (size_t)(part_h - 1) * (size_t)part_w;
+            for (int x = 0; x < part_w; x++)
+                last[x] |= 0xFF000000u;
+        }
+        BitBlt(dc, part.left, part.top, part_w, part_h, tmp.dc, 0, 0, SRCCOPY);
+        img_destroy(&tmp);
+        more = ExcludeClipRect(dc, part.left, part.top, part.right, part.bottom) != NULLREGION;
     }
-    if (mem)
-        DeleteDC(mem);
-    if (bmp)
-        DeleteObject(bmp);
     return more;
 }
 
@@ -414,18 +617,16 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0; /* keep physical pixel size across monitors */
     case WM_ERASEBKGND:
         return 1;
+    case WM_SETTINGCHANGE:
+        if (lp && !lstrcmpW((const WCHAR *)lp, L"ImmersiveColorSet"))
+            pin_sync_chrome(p, true);
+        return 0;
     case WM_ACTIVATE: /* the outline changes color; posted, as GetForegroundWindow is right only after the activation */
         PostMessageW(h, WM_APP_OUTLINE, 0, 0);
         break;
-    case WM_APP_OUTLINE: { /* straight onto the window: nothing else is painted for it */
-        RECT rc;
-        GetClientRect(h, &rc);
-        HDC dc = GetDC(h);
-        ExcludeClipRect(dc, 0, 0, p->label_rc.right, p->label_rc.bottom);
-        paint_outline(p, dc, &rc);
-        ReleaseDC(h, dc);
+    case WM_APP_OUTLINE:
+        pin_sync_chrome(p, true);
         return 0;
-    }
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT && (HWND)wp == h) {
             POINT pt;
@@ -444,6 +645,7 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         p->resize_edge = pin_edge_hit(p, pt);
         SetCapture(h);
         p->drag = true;
+        pin_sync_chrome(p, true);
         GetCursorPos(&p->drag_pt);
         GetWindowRect(h, &p->win_rc);
         p->win_pt.x = p->win_rc.left;
@@ -452,6 +654,12 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_MOUSEMOVE:
+        if (!p->hovered) {
+            p->hovered = true;
+            TRACKMOUSEEVENT tme = {sizeof tme, TME_LEAVE, h, 0};
+            TrackMouseEvent(&tme);
+            pin_sync_chrome(p, true);
+        }
         if (p->drag) {
             POINT c;
             GetCursorPos(&c);
@@ -502,6 +710,7 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                                           : (p->win_rc.top + p->win_rc.bottom - nh) / 2;
                 p->zoom = z;
                 SetWindowPos(h, NULL, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+                pin_sync_chrome(p, false);
                 p->rough = nw < p->img.w;
                 InvalidateRect(h, NULL, FALSE);
                 WCHAR t[16];
@@ -536,6 +745,27 @@ static LRESULT CALLBACK pin_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         } else {
             p->resize_edge = 0;
             p->shelf_over = false;
+        }
+        if (IsWindow(h)) {
+            POINT cur;
+            RECT wr;
+            GetCursorPos(&cur);
+            GetWindowRect(h, &wr);
+            bool in = PtInRect(&wr, cur) != 0;
+            if (in != p->hovered) {
+                p->hovered = in;
+                if (in) {
+                    TRACKMOUSEEVENT tme = {sizeof tme, TME_LEAVE, h, 0};
+                    TrackMouseEvent(&tme);
+                }
+            }
+            pin_sync_chrome(p, true);
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        if (p->hovered) {
+            p->hovered = false;
+            pin_sync_chrome(p, true);
         }
         return 0;
     case WM_LBUTTONDBLCLK:
@@ -672,14 +902,20 @@ int pin_add_id(Img *img, int x, int y, bool at_cursor, RECT *out_rc)
     P.count++;
     MARGINS mg = {0, 0, 0, 1};
     DwmExtendFrameIntoClientArea(hw, &mg);
-    DWORD corner = 1; /* DWMWCP_DONOTROUND */
-    DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
+    DWORD corner = (w < 24 || h < 24) ? 1u : (w < 64 || h < 64) ? 3u : 2u; /* DWMWCP_ROUND on normal pins */
+    p->win11_round = SUCCEEDED(DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner));
+    p->corner_pref = p->win11_round ? corner : 1u;
+    COLORREF bc = pin_rgb(pin_border_rgb(p));
+    p->win11_border = SUCCEEDED(DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &bc, sizeof bc));
+    p->border_rgb = 0xFFFFFFFFu;
+    pin_sync_chrome(p, false);
     BOOL still = TRUE; /* it is there at once: no opening or closing animation */
     DwmSetWindowAttribute(hw, DWMWA_TRANSITIONS_FORCEDISABLED, &still, sizeof still);
     SetPropW(hw, L"NonRudeHWND", (HANDLE)1);
     SetWindowPos(hw, P.top_all ? HWND_TOPMOST : HWND_TOP, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
     pin_reveal(p, p->next);
     SetForegroundWindow(hw);
+    pin_sync_chrome(p, true);
     if (out_rc)
         SetRect(out_rc, x, y, x + w, y + h);
     return p->id;
@@ -746,9 +982,13 @@ bool pin_any_visible(void)
 void pin_toggle_all(void)
 {
     if (pin_any_visible()) {
-        for (Pin *p = P.list; p; p = p->next)
+        for (Pin *p = P.list; p; p = p->next) {
+            p->hovered = false;
             ShowWindow(p->hwnd, SW_HIDE);
+        }
     } else if (P.list) {
+        for (Pin *p = P.list; p; p = p->next)
+            pin_sync_chrome(p, false);
         pin_reveal(P.list, NULL);
     }
 }

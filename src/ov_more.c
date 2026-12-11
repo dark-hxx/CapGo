@@ -1,5 +1,6 @@
 /* Folded toolbar overflow popup: shows overflow annotation tools and secondary capture actions. */
 #include "ov_more.h"
+#include "ui_chrome.h"
 #include "config.h"
 #include "ov_layout.inc"
 #include "draw.h"
@@ -111,74 +112,76 @@ static bool entry_disabled(int id)
     return id == B_REDO && get_int(OV_NOPS) >= get_int(OV_NOPS_ALL);
 }
 
-static void paint_menu(HWND h)
+static void render_menu(const POINT *pos)
 {
-    PAINTSTRUCT ps;
-    HDC win = BeginPaint(h, &ps);
-    RECT rc;
-    GetClientRect(h, &rc);
-    if (M.canvas.w != rc.right || M.canvas.h != rc.bottom) {
+    if (!M.hwnd || M.w <= 0 || M.h <= 0)
+        return;
+    if (M.canvas.w != M.w || M.canvas.h != M.h) {
         img_destroy(&M.canvas);
-        img_create(&M.canvas, rc.right, rc.bottom);
+        img_create(&M.canvas, M.w, M.h);
     }
-    if (M.canvas.px) {
-        Surf s = surf_img(&M.canvas, 0, 0);
-        d_fill(&s, rc, ui_pal[P_BG]);
-        d_frame(&s, rc, 1, ui_pal[P_EDGE]);
-        if (M.split_y > 0) {
-            int pad = ms(8);
-            d_fill(&s, (RECT){pad, M.split_y, rc.right - pad, M.split_y + 1}, ui_pal[P_SEP]);
-        }
-        int cur_tool = get_int(OV_TOOL);
-        int icon_sz = ms(17), pad_x = ms(8), text_gap = ms(8);
-        HFONT font = get_font(OV_FONT_UI);
-        if (!font)
-            font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-        HGDIOBJ old_font = SelectObject(M.canvas.dc, font);
-        SetBkMode(M.canvas.dc, TRANSPARENT);
-        for (int i = 0; i < M.count; i++) {
-            int id = M.entries[i].id;
-            RECT r = M.entries[i].rc;
-            bool active = (id >= T_RECT && id <= T_LAST && id == cur_tool);
-            bool disabled = entry_disabled(id);
-            bool hovered = M.hover == i && !disabled;
-            bool pressed = M.down == i && hovered;
-            if (active || hovered || pressed) {
-                uint32_t bg = active ? ui_pal[P_ON] : pressed ? ui_pal[P_DOWN] : ui_pal[P_HOVER];
-                d_fill(&s, r, bg);
-            }
-            uint32_t fg = disabled ? ui_pal[P_ICON_OFF] : active ? ui_pal[P_ICON_ON] : ui_pal[P_ICON];
-            int ic = entry_icon(id);
-            if (ic >= 0) {
-                float ix = (float)(r.left + pad_x);
-                float iy = (float)r.top + (float)(r.bottom - r.top - icon_sz) * 0.5f;
-                d_icon(&s, ic, ix, iy, (float)icon_sz, fg);
-            }
-            const WCHAR *name, *sc;
-            int nlen;
-            split_tip(tip_text(id, 0), &name, &nlen, &sc);
-            int sc_w = 0;
-            if (sc) {
-                SIZE sz = {0};
-                GetTextExtentPoint32W(M.canvas.dc, sc, lstrlenW(sc), &sz);
-                sc_w = sz.cx;
-            }
-            RECT nr = {r.left + pad_x + icon_sz + text_gap, r.top,
-                       r.right - pad_x - (sc ? sc_w + ms(10) : 0), r.bottom};
-            SetTextColor(M.canvas.dc, cref(fg));
-            DrawTextW(M.canvas.dc, name, nlen, &nr,
-                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-            if (sc) {
-                RECT sr = {r.right - pad_x - sc_w, r.top, r.right - pad_x, r.bottom};
-                SetTextColor(M.canvas.dc, cref(active ? ui_pal[P_ICON_ON] : ui_pal[P_ICON_OFF]));
-                DrawTextW(M.canvas.dc, sc, -1, &sr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            }
-        }
-        GdiFlush();
-        SelectObject(M.canvas.dc, old_font);
-        BitBlt(win, 0, 0, rc.right, rc.bottom, M.canvas.dc, 0, 0, SRCCOPY);
+    if (!M.canvas.px)
+        return;
+    RECT rc = {0, 0, M.w, M.h};
+    Surf s = surf_img(&M.canvas, 0, 0);
+    float card_rad = 10.f * M.s, row_rad = 7.f * M.s;
+    ui_round_panel(&s, rc, card_rad, ui_pal[P_BG], ui_pal[P_EDGE], true);
+    if (M.split_y > 0) {
+        int pad = ms(12);
+        d_fill(&s, (RECT){pad, M.split_y, rc.right - pad, M.split_y + 1}, ui_pal[P_SEP]);
     }
-    EndPaint(h, &ps);
+    int cur_tool = get_int(OV_TOOL);
+    int icon_sz = ms(17), pad_x = ms(10), text_gap = ms(8);
+    HFONT font = get_font(OV_FONT_UI);
+    if (!font)
+        font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HGDIOBJ old_font = SelectObject(M.canvas.dc, font);
+    SetBkMode(M.canvas.dc, TRANSPARENT);
+    for (int i = 0; i < M.count; i++) {
+        int id = M.entries[i].id;
+        RECT r = M.entries[i].rc;
+        bool active = (id >= T_RECT && id <= T_LAST && id == cur_tool);
+        bool disabled = entry_disabled(id);
+        bool hovered = M.hover == i && !disabled;
+        bool pressed = M.down == i && hovered;
+        if (active || hovered || pressed) {
+            uint32_t bg = active ? ui_pal[P_ON] : pressed ? ui_pal[P_DOWN] : ui_pal[P_HOVER];
+            ui_round_fill(&s, r, row_rad, bg, 255);
+        }
+        uint32_t fg = disabled ? ui_pal[P_ICON_OFF] : active ? ui_pal[P_ICON_ON] : ui_pal[P_ICON];
+        int ic = entry_icon(id);
+        if (ic >= 0) {
+            float ix = (float)(r.left + pad_x);
+            float iy = (float)r.top + (float)(r.bottom - r.top - icon_sz) * 0.5f;
+            d_icon(&s, ic, ix, iy, (float)icon_sz, fg);
+        }
+        const WCHAR *name, *sc;
+        int nlen;
+        split_tip(tip_text(id, 0), &name, &nlen, &sc);
+        int sc_w = 0;
+        if (sc) {
+            SIZE sz = {0};
+            GetTextExtentPoint32W(M.canvas.dc, sc, lstrlenW(sc), &sz);
+            sc_w = sz.cx;
+        }
+        RECT nr = {r.left + pad_x + icon_sz + text_gap, r.top,
+                   r.right - pad_x - (sc ? sc_w + ms(10) : 0), r.bottom};
+        SetTextColor(M.canvas.dc, cref(fg));
+        DrawTextW(M.canvas.dc, name, nlen, &nr,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (sc) {
+            RECT sr = {r.right - pad_x - sc_w, r.top, r.right - pad_x, r.bottom};
+            SetTextColor(M.canvas.dc, cref(active ? ui_pal[P_ICON_ON] : ui_pal[P_ICON_OFF]));
+            DrawTextW(M.canvas.dc, sc, -1, &sr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+    }
+    GdiFlush();
+    SelectObject(M.canvas.dc, old_font);
+    ui_round_mask_alpha(&s, rc, card_rad, 255);
+    SIZE sz = {M.w, M.h};
+    POINT src = {0, 0};
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(M.hwnd, NULL, (POINT *)pos, &sz, M.canvas.dc, &src, 0, &bf, ULW_ALPHA);
 }
 
 static LRESULT CALLBACK more_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -188,15 +191,18 @@ static LRESULT CALLBACK more_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return MA_NOACTIVATE;
     case WM_ERASEBKGND:
         return 1;
-    case WM_PAINT:
-        paint_menu(h);
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        EndPaint(h, &ps);
         return 0;
+    }
     case WM_MOUSEMOVE: {
         POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         int at = hit_entry(p);
         if (at != M.hover) {
             M.hover = at;
-            InvalidateRect(h, NULL, FALSE);
+            render_menu(NULL);
         }
         TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
         TrackMouseEvent(&t);
@@ -205,7 +211,7 @@ static LRESULT CALLBACK more_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_MOUSELEAVE:
         if (M.hover != -1) {
             M.hover = -1;
-            InvalidateRect(h, NULL, FALSE);
+            render_menu(NULL);
         }
         return 0;
     case WM_LBUTTONDOWN: {
@@ -215,7 +221,7 @@ static LRESULT CALLBACK more_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             M.down = -1;
         if (M.down >= 0)
             SetCapture(h);
-        InvalidateRect(h, NULL, FALSE);
+        render_menu(NULL);
         return 0;
     }
     case WM_LBUTTONUP: {
@@ -229,13 +235,13 @@ static LRESULT CALLBACK more_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             ov_more_hide();
             on_button(id);
         } else {
-            InvalidateRect(h, NULL, FALSE);
+            render_menu(NULL);
         }
         return 0;
     }
     case WM_CAPTURECHANGED:
         M.down = -1;
-        InvalidateRect(h, NULL, FALSE);
+        render_menu(NULL);
         return 0;
     case WM_DESTROY:
         M.hwnd = NULL;
@@ -285,10 +291,10 @@ static bool build_layout(void)
     if (!M.count)
         return false;
 
-    int pad = ms(4), row_h = ms(28), sep_h = ms(7);
-    int icon_sz = ms(17), pad_x = ms(8), text_gap = ms(8);
-    M.w = MAXI(ms(168), pad * 2 + pad_x * 2 + icon_sz + text_gap + max_text);
-    M.w = MINI(M.w, ms(300));
+    int pad = ms(6), row_h = ms(30), sep_h = ms(9);
+    int icon_sz = ms(17), pad_x = ms(10), text_gap = ms(8);
+    M.w = MAXI(ms(176), pad * 2 + pad_x * 2 + icon_sz + text_gap + max_text);
+    M.w = MINI(M.w, ms(316));
     int y = pad;
     M.split_y = 0;
     for (int i = 0; i < M.count; i++) {
@@ -332,7 +338,7 @@ void ov_more_toggle(void)
         wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
         wc.lpszClassName = MORE_CLASS;
         RegisterClassW(&wc);
-        M.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, MORE_CLASS, NULL,
+        M.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, MORE_CLASS, NULL,
                                  WS_POPUP, 0, 0, 0, 0, owner, NULL, inst, NULL);
         if (!M.hwnd)
             return;
@@ -361,7 +367,7 @@ void ov_more_toggle(void)
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(MonitorFromRect(&tb, MONITOR_DEFAULTTONEAREST), &mi);
     RECT work = mi.rcWork;
-    int gap = ms(4);
+    int gap = ms(6);
     int x = CLAMPI(btn.left, work.left + gap, MAXI(work.left + gap, work.right - gap - M.w));
     int cand_y[4], nc = 0;
     if (!IsRectEmpty(&pb) && pb.top >= tb.bottom) {
@@ -385,6 +391,7 @@ void ov_more_toggle(void)
         }
     }
     M.hover = M.down = -1;
-    SetWindowPos(M.hwnd, HWND_TOPMOST, x, y, M.w, M.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    InvalidateRect(M.hwnd, NULL, FALSE);
+    POINT pos = {x, y};
+    render_menu(&pos);
+    SetWindowPos(M.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }

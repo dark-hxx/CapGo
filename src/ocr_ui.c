@@ -493,8 +493,38 @@ void ocr_picture_hide(void) { job_send(OP_HIDE, NULL, NULL, NULL); }
 #define TIMER_FADE 4
 #define ID_COPY 10
 #define ID_TABLE 11
-#define ID_MD 13
 #define ID_EDIT 12
+#define ID_MD 13
+#define ID_CLOSE 14
+#define PANEL_HEAD_H 46.f
+#define PANEL_FOOT_H 52.f
+#define PANEL_PAD 14.f
+
+typedef struct {
+    uint32_t bg, border, hair, well, well_border, md_bg, md_ink, ink, muted;
+    uint32_t accent, accent_hover, accent_down, on_accent;
+    uint32_t pill_bg, pill_border, pill_fg, sec_bg, sec_hover, sec_down;
+} OcrPal;
+
+static const OcrPal kOcrLight = {
+    .bg = 0xFFFFFF, .border = 0xCBD5E1, .hair = 0xE5E5EA,
+    .well = 0xF8FAFC, .well_border = 0xE2E8F0,
+    .md_bg = 0x0F172A, .md_ink = 0xE2E8F0,
+    .ink = 0x0F172A, .muted = 0x64748B,
+    .accent = 0x2563EB, .accent_hover = 0x1D4ED8, .accent_down = 0x1E40AF, .on_accent = 0xFFFFFF,
+    .pill_bg = 0xEFF6FF, .pill_border = 0xBFDBFE, .pill_fg = 0x1D4ED8,
+    .sec_bg = 0xF2F2F7, .sec_hover = 0xE5E7EB, .sec_down = 0xD1D5DB,
+};
+
+static const OcrPal kOcrDark = {
+    .bg = 0x1E293B, .border = 0x334155, .hair = 0x334155,
+    .well = 0x0F172A, .well_border = 0x334155,
+    .md_bg = 0x0F172A, .md_ink = 0xE2E8F0,
+    .ink = 0xF8FAFC, .muted = 0x94A3B8,
+    .accent = 0x3B82F6, .accent_hover = 0x60A5FA, .accent_down = 0x2563EB, .on_accent = 0xFFFFFF,
+    .pill_bg = 0x1E3A5F, .pill_border = 0x2563EB, .pill_fg = 0x93C5FD,
+    .sec_bg = 0x0F172A, .sec_hover = 0x334155, .sec_down = 0x475569,
+};
 
 typedef struct {
     Wire wire;
@@ -508,14 +538,21 @@ typedef struct {
 
 static struct {
     HWND hub;
-    HWND panel, edit, copy, table, translate;
+    HWND panel, edit, copy, table, translate, close_btn, hover_btn;
+    WNDPROC btn_proc[5];
+    HWND btn_hwnd[5];
     TrPicture *picture;
-    HFONT font;
-    HBRUSH white;
+    HFONT font, font_bold, font_small, mono_font;
+    HBRUSH bg_brush, well_brush, md_brush;
+    OcrPal pal;
+    bool dark, high_contrast;
     float s;
     HWND owner;
     RECT at;        /* the selection on the screen */
+    RECT well_rc;
+    Img canvas;
     Str plain, tab; /* what the panel shows, both ways */
+    bool has_table;
     bool as_table;
     bool as_md;   /* the table written as Markdown: chosen by its button, and kept for the next table */
     HWND mark;    /* that button */
@@ -539,13 +576,81 @@ static struct {
 } N;
 
 static int px(float v) { return (int)lroundf(v * U.s); }
+static COLORREF ocr_cref(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+static uint32_t ocr_sys_rgb(int idx)
+{
+    COLORREF sc = GetSysColor(idx);
+    return ((uint32_t)GetRValue(sc) << 16) | ((uint32_t)GetGValue(sc) << 8) | GetBValue(sc);
+}
+static uint32_t ocr_mix_rgb(uint32_t bg, uint32_t fg, float t)
+{
+    if (t <= 0.f) return bg;
+    if (t >= 1.f) return fg;
+    int a = (int)(t * 255.f + 0.5f), ia = 255 - a;
+    uint32_t r = (((bg >> 16) & 255) * ia + ((fg >> 16) & 255) * a + 127) / 255;
+    uint32_t g = (((bg >> 8) & 255) * ia + ((fg >> 8) & 255) * a + 127) / 255;
+    uint32_t b = ((bg & 255) * ia + (fg & 255) * a + 127) / 255;
+    return (r << 16) | (g << 8) | b;
+}
+static void ocr_round_sdf(const Surf *s, RECT r, float radius, float border_w, uint32_t fill, uint32_t border,
+                          bool stroke_only)
+{
+    if (!s->px || r.right <= r.left || r.bottom <= r.top)
+        return;
+    GdiFlush();
+    float cx = (r.left + r.right) * 0.5f, cy = (r.top + r.bottom) * 0.5f;
+    float hw = (r.right - r.left) * 0.5f, hh = (r.bottom - r.top) * 0.5f;
+    float rad = fminf(radius, fminf(hw, hh));
+    int x0 = MAXI(s->clip.left, r.left - 1), y0 = MAXI(s->clip.top, r.top - 1);
+    int x1 = MINI(s->clip.right, r.right + 1), y1 = MINI(s->clip.bottom, r.bottom + 1);
+    for (int y = y0; y < y1; y++) {
+        float qy = fabsf(y + 0.5f - cy) - (hh - rad);
+        uint32_t *row = surf_at(s, 0, y);
+        for (int x = x0; x < x1; x++) {
+            float qx = fabsf(x + 0.5f - cx) - (hw - rad), d;
+            if (qx <= 0.f && qy <= 0.f) {
+                d = fmaxf(qx, qy) - rad;
+            } else {
+                float ax = fmaxf(qx, 0.f), ay = fmaxf(qy, 0.f);
+                d = sqrtf(ax * ax + ay * ay) - rad;
+            }
+            float cov_out = CLAMPI(0.5f - d, 0.f, 1.f);
+            if (cov_out <= 0.002f)
+                continue;
+            float cov_in = border_w > 0.f ? CLAMPI(0.5f - d - border_w, 0.f, 1.f) : cov_out;
+            uint32_t bg = row[x] & 0xFFFFFFu;
+            if (stroke_only) {
+                float ring = cov_out - cov_in;
+                if (ring <= 0.002f)
+                    continue;
+                row[x] = 0xFF000000u | ocr_mix_rgb(bg, border, ring);
+            } else {
+                uint32_t target = border_w > 0.f ? ocr_mix_rgb(border, fill, cov_in / cov_out) : fill;
+                row[x] = 0xFF000000u | ocr_mix_rgb(bg, target, cov_out);
+            }
+        }
+    }
+}
+static void ocr_round_box(const Surf *s, RECT r, float radius, float border_w, uint32_t fill, uint32_t border)
+{
+    ocr_round_sdf(s, r, radius, border_w, fill, border, false);
+}
+static void ocr_round_ring(const Surf *s, RECT r, float radius, float width, uint32_t col)
+{
+    ocr_round_sdf(s, r, radius, width, 0, col, true);
+}
 
 /* ---- the notice: one or two lines where the picture was ---- */
 
+static HFONT ui_font_w(float s, float size, int weight)
+{
+    return CreateFontW(-(int)lroundf(size * s), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, T(FONT));
+}
+
 static HFONT ui_font(float s, float size)
 {
-    return CreateFontW(-(int)lroundf(size * s), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                       CLEARTYPE_QUALITY, DEFAULT_PITCH, T(FONT));
+    return ui_font_w(s, size, FW_NORMAL);
 }
 
 static void notice_paint(HWND h)
@@ -560,22 +665,22 @@ static void notice_paint(HWND h)
     HGDIOBJ oldbmp = bmp ? SelectObject(mem, bmp) : NULL;
     HDC dc = bmp ? mem : win;
     float s = dpi_scale_at(N.at);
-    HBRUSH br = CreateSolidBrush(RGB(32, 32, 32));
+    HBRUSH br = CreateSolidBrush(RGB(15, 23, 42));
     FillRect(dc, &rc, br);
     DeleteObject(br);
     SetBkMode(dc, TRANSPARENT);
-    int pad = (int)lroundf(10.f * s);
-    HFONT f = ui_font(s, 13.f), f2 = ui_font(s, 11.f);
+    int pad_x = (int)lroundf(16.f * s), pad_y = (int)lroundf(10.f * s);
+    HFONT f = ui_font_w(s, 13.f, FW_SEMIBOLD), f2 = ui_font_w(s, 11.5f, FW_NORMAL);
     HGDIOBJ old = SelectObject(dc, f);
     SIZE sz;
     GetTextExtentPoint32W(dc, N.line, lstrlenW(N.line), &sz);
-    RECT r = {pad, pad - (int)lroundf(2.f * s), rc.right - pad, rc.bottom};
-    SetTextColor(dc, RGB(255, 255, 255));
+    RECT r = {pad_x, pad_y, rc.right - pad_x, rc.bottom - pad_y};
+    SetTextColor(dc, RGB(248, 250, 252));
     DrawTextW(dc, N.line, -1, &r, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
     if (N.more[0]) {
-        r.top += sz.cy + (int)lroundf(3.f * s);
+        r.top += sz.cy + (int)lroundf(4.f * s);
         SelectObject(dc, f2);
-        SetTextColor(dc, RGB(176, 176, 176));
+        SetTextColor(dc, RGB(148, 163, 184));
         DrawTextW(dc, N.more, -1, &r, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX | (N.corner ? DT_PATH_ELLIPSIS : DT_END_ELLIPSIS));
     }
     SelectObject(dc, old);
@@ -624,6 +729,7 @@ static void notice_show(const WCHAR *line, const WCHAR *more, int stay_ms)
             *c = L' ';
     if (!N.hwnd) {
         WNDCLASSW wc = {0};
+        wc.style = CS_DROPSHADOW;
         wc.lpfnWndProc = notice_proc;
         wc.hInstance = GetModuleHandleW(NULL);
         wc.lpszClassName = NOTICE_CLASS;
@@ -634,11 +740,15 @@ static void notice_show(const WCHAR *line, const WCHAR *more, int stay_ms)
             return;
         int round = 2; /* DWMWCP_ROUND, Windows 11; ignored before */
         DwmSetWindowAttribute(N.hwnd, 33, &round, sizeof round);
+        BOOL use_dark = TRUE;
+        DwmSetWindowAttribute(N.hwnd, 20, &use_dark, sizeof use_dark);
+        COLORREF bcol = RGB(51, 65, 85); /* #334155 border */
+        DwmSetWindowAttribute(N.hwnd, 34, &bcol, sizeof bcol);
         SetWindowDisplayAffinity(N.hwnd, 0x11); /* WDA_EXCLUDEFROMCAPTURE: never in the next screenshot */
     }
     float s = dpi_scale_at(N.at);
     HDC dc = GetDC(N.hwnd);
-    HFONT f = ui_font(s, 13.f), f2 = ui_font(s, 11.f);
+    HFONT f = ui_font_w(s, 13.f, FW_SEMIBOLD), f2 = ui_font_w(s, 11.5f, FW_NORMAL);
     HGDIOBJ old = SelectObject(dc, f);
     SIZE a, b = {0, 0};
     GetTextExtentPoint32W(dc, N.line, lstrlenW(N.line), &a);
@@ -650,9 +760,9 @@ static void notice_show(const WCHAR *line, const WCHAR *more, int stay_ms)
     DeleteObject(f);
     DeleteObject(f2);
     ReleaseDC(N.hwnd, dc);
-    int pad = (int)lroundf(10.f * s), widest = (int)lroundf(360.f * s);
-    int w = MINI(MAXI(a.cx, b.cx), widest) + pad * 2 + (int)lroundf(12.f * s);
-    int h = a.cy + (N.more[0] ? b.cy + (int)lroundf(3.f * s) : 0) + pad * 2 - (int)lroundf(4.f * s);
+    int pad_x = (int)lroundf(16.f * s), pad_y = (int)lroundf(10.f * s), widest = (int)lroundf(380.f * s);
+    int w = MINI(MAXI(a.cx, b.cx), widest) + pad_x * 2 + (int)lroundf(8.f * s);
+    int h = a.cy + (N.more[0] ? b.cy + (int)lroundf(4.f * s) : 0) + pad_y * 2;
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(MonitorFromPoint(N.at, MONITOR_DEFAULTTONEAREST), &mi);
     int x = CLAMPI(N.at.x - w / 2, mi.rcWork.left, MAXI(mi.rcWork.left, mi.rcWork.right - w));
@@ -661,11 +771,11 @@ static void notice_show(const WCHAR *line, const WCHAR *more, int stay_ms)
         x = mi.rcWork.right - w - (int)lroundf(16.f * s);
         y = mi.rcWork.bottom - h - (int)lroundf(16.f * s);
     }
-    N.alpha = 235;
+    N.alpha = 242;
     KillTimer(N.hwnd, TIMER_FADE);
     SetLayeredWindowAttributes(N.hwnd, 0, (BYTE)N.alpha, LWA_ALPHA);
     SetWindowPos(N.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    InvalidateRect(N.hwnd, NULL, TRUE);
+    InvalidateRect(N.hwnd, NULL, FALSE);
     UpdateWindow(N.hwnd);
     SetTimer(N.hwnd, TIMER_STAY, (UINT)stay_ms, NULL);
 }
@@ -942,6 +1052,100 @@ void notice_wait(void)
 
 /* ---- the panel: the text beside the selection ---- */
 
+static int CALLBACK font_probe_cb(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
+{
+    (void)lf;
+    (void)tm;
+    (void)type;
+    *(bool *)lp = true;
+    return 0;
+}
+
+static const WCHAR *mono_font_face(void)
+{
+    static const WCHAR *const try_faces[] = {L"Cascadia Mono", L"Cascadia Code", L"Consolas"};
+    HDC dc = GetDC(NULL);
+    if (!dc)
+        return L"Consolas";
+    for (int i = 0; i < COUNTOF(try_faces); i++) {
+        LOGFONTW lf = {.lfCharSet = DEFAULT_CHARSET};
+        lstrcpynW(lf.lfFaceName, try_faces[i], LF_FACESIZE);
+        bool found = false;
+        EnumFontFamiliesExW(dc, &lf, font_probe_cb, (LPARAM)&found, 0);
+        if (found) {
+            ReleaseDC(NULL, dc);
+            return try_faces[i];
+        }
+    }
+    ReleaseDC(NULL, dc);
+    return L"Consolas";
+}
+
+static void apply_edit_theme(HWND edit, bool dark_surface)
+{
+    typedef HRESULT(WINAPI *PFN_SetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
+    static PFN_SetWindowTheme fn;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        HMODULE u = LoadLibraryW(L"uxtheme.dll");
+        if (u)
+            fn = (PFN_SetWindowTheme)(void *)GetProcAddress(u, "SetWindowTheme");
+    }
+    if (fn && !U.high_contrast)
+        fn(edit, dark_surface ? L"DarkMode_Explorer" : L"Explorer", NULL);
+}
+
+static void panel_sync_theme(void)
+{
+    Config cfg;
+    config_load(&cfg);
+    HIGHCONTRASTW hc = {sizeof hc};
+    U.high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+    U.dark = !U.high_contrast && theme_is_dark(cfg.theme);
+    if (U.high_contrast) {
+        U.pal = (OcrPal){
+            .bg = ocr_sys_rgb(COLOR_WINDOW), .border = ocr_sys_rgb(COLOR_WINDOWTEXT),
+            .hair = ocr_sys_rgb(COLOR_WINDOWTEXT), .well = ocr_sys_rgb(COLOR_WINDOW),
+            .well_border = ocr_sys_rgb(COLOR_WINDOWTEXT), .md_bg = ocr_sys_rgb(COLOR_WINDOW),
+            .md_ink = ocr_sys_rgb(COLOR_WINDOWTEXT), .ink = ocr_sys_rgb(COLOR_WINDOWTEXT),
+            .muted = ocr_sys_rgb(COLOR_GRAYTEXT), .accent = ocr_sys_rgb(COLOR_HIGHLIGHT),
+            .accent_hover = ocr_sys_rgb(COLOR_HIGHLIGHT), .accent_down = ocr_sys_rgb(COLOR_HIGHLIGHT),
+            .on_accent = ocr_sys_rgb(COLOR_HIGHLIGHTTEXT), .pill_bg = ocr_sys_rgb(COLOR_HIGHLIGHT),
+            .pill_border = ocr_sys_rgb(COLOR_HIGHLIGHT), .pill_fg = ocr_sys_rgb(COLOR_HIGHLIGHTTEXT),
+            .sec_bg = ocr_sys_rgb(COLOR_BTNFACE), .sec_hover = ocr_sys_rgb(COLOR_HIGHLIGHT),
+            .sec_down = ocr_sys_rgb(COLOR_HIGHLIGHT),
+        };
+    } else {
+        U.pal = U.dark ? kOcrDark : kOcrLight;
+    }
+    if (U.bg_brush) DeleteObject(U.bg_brush);
+    if (U.well_brush) DeleteObject(U.well_brush);
+    if (U.md_brush) DeleteObject(U.md_brush);
+    U.bg_brush = CreateSolidBrush(ocr_cref(U.pal.bg));
+    U.well_brush = CreateSolidBrush(ocr_cref(U.pal.well));
+    U.md_brush = CreateSolidBrush(ocr_cref(U.pal.md_bg));
+    if (U.panel) {
+        int round = 2; /* DWMWCP_ROUND, Windows 11 */
+        DwmSetWindowAttribute(U.panel, 33, &round, sizeof round);
+        BOOL use_dark = U.dark;
+        DwmSetWindowAttribute(U.panel, 20, &use_dark, sizeof use_dark);
+        COLORREF bcol = U.high_contrast ? 0xFFFFFFFF : ocr_cref(U.pal.border);
+        DwmSetWindowAttribute(U.panel, 34, &bcol, sizeof bcol);
+    }
+}
+
+static int btn_text_w(HFONT font, const WCHAR *text)
+{
+    HDC dc = GetDC(U.panel ? U.panel : U.hub);
+    HGDIOBJ old = SelectObject(dc, font);
+    SIZE sz = {0, 0};
+    GetTextExtentPoint32W(dc, text, lstrlenW(text), &sz);
+    SelectObject(dc, old);
+    ReleaseDC(U.panel ? U.panel : U.hub, dc);
+    return sz.cx;
+}
+
 static void panel_status(const WCHAR *t)
 {
     if (U.status == t)
@@ -950,7 +1154,7 @@ static void panel_status(const WCHAR *t)
     if (U.panel) {
         RECT rc;
         GetClientRect(U.panel, &rc);
-        rc.top = rc.bottom - px(44);
+        rc.top = rc.bottom - px(PANEL_FOOT_H);
         InvalidateRect(U.panel, &rc, FALSE);
     }
 }
@@ -1039,6 +1243,8 @@ static void md_build(void)
     }
 }
 
+static void panel_layout(void);
+
 /* The edit control is made anew for each way of showing the text: lines wrap, a
  * table scrolls sideways, and a control cannot change between the two. */
 static void edit_make(void)
@@ -1048,64 +1254,271 @@ static void edit_make(void)
         DestroyWindow(U.edit);
     RECT rc;
     GetClientRect(U.panel, &rc);
+    bool md_mode = U.as_table && U.as_md;
     /* shown only when its text is in it: a control that gets a scroll bar after its first paint leaves lines undrawn */
     DWORD style = WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL;
     if (U.as_table)
         style |= WS_HSCROLL | ES_AUTOHSCROLL;
-    U.edit = CreateWindowExW(0, L"EDIT", NULL, style, px(10), px(42), rc.right - px(10) - 1, rc.bottom - px(44) - px(42), U.panel,
+    int pad = px(PANEL_PAD), head = px(PANEL_HEAD_H), foot = px(PANEL_FOOT_H);
+    U.well_rc = (RECT){pad, head + px(10), rc.right - pad, rc.bottom - foot - px(10)};
+    int ex = U.well_rc.left + px(10), ey = U.well_rc.top + px(8);
+    int ew = MAXI(1, (U.well_rc.right - px(10)) - ex), eh = MAXI(1, (U.well_rc.bottom - px(8)) - ey);
+    U.edit = CreateWindowExW(0, L"EDIT", NULL, style, ex, ey, ew, eh, U.panel,
                              (HMENU)(INT_PTR)ID_EDIT, GetModuleHandleW(NULL), NULL);
-    SendMessageW(U.edit, WM_SETFONT, (WPARAM)U.font, 0);
+    HFONT use_font = (md_mode && U.mono_font) ? U.mono_font : U.font;
+    SendMessageW(U.edit, WM_SETFONT, (WPARAM)use_font, 0);
+    SendMessageW(U.edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     SendMessageW(U.edit, EM_SETLIMITTEXT, 0, 0);
-    if (U.as_table)
+    apply_edit_theme(U.edit, U.dark || md_mode);
+    if (U.as_table && !U.as_md) {
         edit_tabs();
+    } else if (U.as_table && U.as_md) {
+        int widest = 0;
+        HDC dc = GetDC(U.edit);
+        if (dc) {
+            HGDIOBJ old = SelectObject(dc, use_font);
+            for (const WCHAR *p = U.md.p, *end = p + U.md.n; p < end;) {
+                const WCHAR *q = p;
+                while (q < end && *q != L'\r' && *q != L'\n')
+                    q++;
+                SIZE sz = {0, 0};
+                if (q > p && GetTextExtentPoint32W(dc, p, (int)(q - p), &sz))
+                    widest = MAXI(widest, sz.cx);
+                p = q;
+                while (p < end && (*p == L'\r' || *p == L'\n'))
+                    p++;
+            }
+            SelectObject(dc, old);
+            ReleaseDC(U.edit, dc);
+        }
+        U.table_px = widest + px(12);
+    } else {
+        U.table_px = 0;
+    }
     const Str *t = !U.as_table ? &U.plain : U.as_md ? &U.md : &U.tab;
     SetWindowTextW(U.edit, t->n ? t->p : L"");
     SetWindowPos(U.edit, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (focus)
         SetFocus(U.edit);
+    InvalidateRect(U.panel, &U.well_rc, FALSE);
 }
 
 static void panel_layout(void)
 {
     RECT rc;
     GetClientRect(U.panel, &rc);
-    int bh = px(26), by = rc.bottom - px(44) + (px(44) - bh) / 2, cw = px(84), tw = px(72), mw = px(104), gap = px(8);
-    SetWindowPos(U.translate, NULL, px(10), px(8), px(130), px(26), SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.copy, NULL, rc.right - gap - cw, by, cw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.table, NULL, rc.right - gap - cw - gap - tw, by, tw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(U.mark, NULL, rc.right - gap - cw - gap - tw - gap - mw, by, mw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
-    if (U.edit)
-        SetWindowPos(U.edit, NULL, px(10), px(42), rc.right - px(10) - 1, rc.bottom - px(44) - px(42), SWP_NOZORDER | SWP_NOACTIVATE);
+    int pad = px(PANEL_PAD), head = px(PANEL_HEAD_H), foot = px(PANEL_FOOT_H);
+    int gap = px(8), hbh = px(26), hy = (head - hbh) / 2;
+    int close_sz = px(26);
+    int x = rc.right - px(10) - close_sz;
+    SetWindowPos(U.close_btn, NULL, x, (head - close_sz) / 2, close_sz, close_sz, SWP_NOZORDER | SWP_NOACTIVATE);
+    x -= px(6);
+    if (U.has_table && U.as_table) {
+        int mw = MAXI(px(76), btn_text_w(U.font_small, L"Markdown") + px(22));
+        x -= mw;
+        SetWindowPos(U.mark, NULL, x, hy, mw, hbh, SWP_NOZORDER | SWP_NOACTIVATE);
+        x -= px(6);
+    }
+    if (U.has_table) {
+        int tw = MAXI(px(58), btn_text_w(U.font_small, T(OCR_TABLE)) + px(22));
+        x -= tw;
+        SetWindowPos(U.table, NULL, x, hy, tw, hbh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    int bh = px(32), by = rc.bottom - foot + (foot - bh) / 2;
+    int cw = MAXI(px(84), btn_text_w(U.font_bold, T(OCR_COPY)) + px(28));
+    int trw = MAXI(px(84), btn_text_w(U.font_small, T(TR_TRANSLATE)) + px(24));
+    SetWindowPos(U.copy, NULL, rc.right - pad - cw, by, cw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(U.translate, NULL, rc.right - pad - cw - gap - trw, by, trw, bh, SWP_NOZORDER | SWP_NOACTIVATE);
+
+    U.well_rc = (RECT){pad, head + px(10), rc.right - pad, rc.bottom - foot - px(10)};
+    if (U.edit) {
+        int ex = U.well_rc.left + px(10), ey = U.well_rc.top + px(8);
+        int ew = MAXI(1, (U.well_rc.right - px(10)) - ex), eh = MAXI(1, (U.well_rc.bottom - px(8)) - ey);
+        SetWindowPos(U.edit, NULL, ex, ey, ew, eh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+static void draw_panel_btn(const DRAWITEMSTRUCT *item)
+{
+    HWND h = item->hwndItem;
+    int id = (int)item->CtlID;
+    RECT r = item->rcItem;
+    int w = r.right - r.left, ht = r.bottom - r.top;
+    if (w <= 0 || ht <= 0)
+        return;
+    Img im = {0};
+    if (!img_create(&im, w, ht))
+        return;
+    Surf s = surf_img(&im, 0, 0);
+    const OcrPal *p = &U.pal;
+    bool in_head = (id == ID_TABLE || id == ID_MD || id == ID_CLOSE);
+    uint32_t ground = p->bg;
+    (void)in_head;
+    d_fill(&s, (RECT){0, 0, w, ht}, ground);
+
+    bool enabled = !(item->itemState & ODS_DISABLED);
+    bool pressed = (item->itemState & ODS_SELECTED) != 0;
+    bool hot = U.hover_btn == h && enabled;
+    bool focus = (item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT);
+
+    if (id == ID_CLOSE) {
+        if (hot || pressed)
+            ocr_round_box(&s, (RECT){0, 0, w, ht}, (float)MINI(w, ht) * 0.5f, 0.f,
+                          pressed ? p->sec_down : p->sec_bg, p->border);
+        float cs = (float)px(11);
+        d_icon(&s, IC_CLOSE, (w - cs) * 0.5f, (ht - cs) * 0.5f, cs, hot ? p->ink : p->muted);
+    } else if (id == ID_COPY) {
+        uint32_t bg = !enabled ? p->sec_bg : pressed ? p->accent_down : hot ? p->accent_hover : p->accent;
+        uint32_t fg = enabled ? p->on_accent : p->muted;
+        ocr_round_box(&s, (RECT){0, 0, w, ht}, (float)px(8), U.high_contrast ? 1.f : 0.f, bg, p->ink);
+        WCHAR txt[64];
+        GetWindowTextW(h, txt, COUNTOF(txt));
+        HGDIOBJ old = SelectObject(im.dc, U.font_bold);
+        SetBkMode(im.dc, TRANSPARENT);
+        SetTextColor(im.dc, ocr_cref(fg));
+        RECT tr = {px(6), 0, w - px(6), ht};
+        DrawTextW(im.dc, txt, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(im.dc, old);
+    } else if (id == ID_TABLE || id == ID_MD) {
+        bool active = (id == ID_TABLE && U.as_table) || (id == ID_MD && U.as_md);
+        uint32_t bg = active ? (pressed ? ocr_mix_rgb(p->pill_bg, p->pill_fg, 0.16f)
+                                        : hot ? ocr_mix_rgb(p->pill_bg, p->pill_fg, 0.08f) : p->pill_bg)
+                             : (pressed ? p->sec_down : hot ? p->sec_hover : p->sec_bg);
+        uint32_t bd = active ? p->pill_border : p->hair;
+        uint32_t fg = !enabled ? p->muted : active ? p->pill_fg : p->muted;
+        ocr_round_box(&s, (RECT){0, 0, w, ht}, (float)px(8), 1.f, bg, bd);
+        WCHAR txt[64];
+        GetWindowTextW(h, txt, COUNTOF(txt));
+        HGDIOBJ old = SelectObject(im.dc, active ? U.font_bold : U.font_small);
+        SetBkMode(im.dc, TRANSPARENT);
+        SetTextColor(im.dc, ocr_cref(fg));
+        RECT tr = {px(6), 0, w - px(6), ht};
+        DrawTextW(im.dc, txt, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(im.dc, old);
+    } else {
+        uint32_t bg = !enabled ? p->sec_bg : pressed ? p->sec_down : hot ? p->sec_hover : p->sec_bg;
+        uint32_t fg = enabled ? p->ink : p->muted;
+        ocr_round_box(&s, (RECT){0, 0, w, ht}, (float)px(8), (U.dark || U.high_contrast) ? 1.f : 0.f, bg, p->hair);
+        WCHAR txt[64];
+        GetWindowTextW(h, txt, COUNTOF(txt));
+        HGDIOBJ old = SelectObject(im.dc, U.font_small);
+        SetBkMode(im.dc, TRANSPARENT);
+        SetTextColor(im.dc, ocr_cref(fg));
+        RECT tr = {px(6), 0, w - px(6), ht};
+        DrawTextW(im.dc, txt, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(im.dc, old);
+    }
+    if (focus) {
+        if (id == ID_COPY && enabled)
+            ocr_round_ring(&s, (RECT){2, 2, w - 2, ht - 2}, (float)px(6), 1.5f, p->on_accent);
+        else
+            ocr_round_ring(&s, (RECT){1, 1, w - 1, ht - 1},
+                           id == ID_CLOSE ? (float)MINI(w, ht) * 0.5f - 1.f : (float)px(7), 1.5f, p->accent);
+    }
+    GdiFlush();
+    BitBlt(item->hDC, 0, 0, w, ht, im.dc, 0, 0, SRCCOPY);
+    img_destroy(&im);
+}
+
+static LRESULT CALLBACK panel_btn_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    WNDPROC base = NULL;
+    for (int i = 0; i < COUNTOF(U.btn_hwnd); i++)
+        if (U.btn_hwnd[i] == h) {
+            base = U.btn_proc[i];
+            break;
+        }
+    if (m == WM_SETCURSOR && IsWindowEnabled(h)) {
+        SetCursor(LoadCursorW(NULL, IDC_HAND));
+        return TRUE;
+    }
+    if (m == WM_MOUSEMOVE && U.hover_btn != h) {
+        HWND prev = U.hover_btn;
+        U.hover_btn = h;
+        TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
+        TrackMouseEvent(&t);
+        if (prev) InvalidateRect(prev, NULL, FALSE);
+        InvalidateRect(h, NULL, FALSE);
+    } else if (m == WM_MOUSELEAVE && U.hover_btn == h) {
+        U.hover_btn = NULL;
+        InvalidateRect(h, NULL, FALSE);
+    } else if (m == WM_NCDESTROY) {
+        if (U.hover_btn == h) U.hover_btn = NULL;
+        for (int i = 0; i < COUNTOF(U.btn_hwnd); i++)
+            if (U.btn_hwnd[i] == h) {
+                U.btn_hwnd[i] = NULL;
+                U.btn_proc[i] = NULL;
+            }
+    }
+    LRESULT res = base ? CallWindowProcW(base, h, m, wp, lp) : DefWindowProcW(h, m, wp, lp);
+    if (m == WM_ENABLE || m == WM_SETTEXT || m == WM_SETFOCUS || m == WM_KILLFOCUS || m == BM_SETSTATE)
+        if (IsWindow(h))
+            InvalidateRect(h, NULL, FALSE);
+    return res;
+}
+
+static void hook_panel_btn(HWND h, int idx)
+{
+    if (!h || idx < 0 || idx >= COUNTOF(U.btn_hwnd))
+        return;
+    U.btn_hwnd[idx] = h;
+    U.btn_proc[idx] = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)panel_btn_proc);
 }
 
 static void panel_paint(HWND h)
 {
     PAINTSTRUCT ps;
-    HDC dc = BeginPaint(h, &ps);
-    RECT rc, bar;
+    HDC win = BeginPaint(h, &ps);
+    RECT rc;
     GetClientRect(h, &rc);
-    bar = rc;
-    bar.top = rc.bottom - px(44);
-    rc.bottom = bar.top;
-    FillRect(dc, &rc, U.white);
-    HBRUSH grey = CreateSolidBrush(RGB(243, 243, 243)), line = CreateSolidBrush(RGB(222, 222, 222));
-    FillRect(dc, &bar, grey);
-    RECT top = bar;
-    top.bottom = top.top + 1;
-    FillRect(dc, &top, line);
-    GetClientRect(h, &rc);
-    FrameRect(dc, &rc, line);
-    DeleteObject(grey);
-    DeleteObject(line);
-    if (U.status) {
-        HGDIOBJ old = SelectObject(dc, U.font);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(110, 110, 110));
-        RECT r = {px(12), bar.top, rc.right - px(8) - px(84) - (IsWindowVisible(U.table) ? px(8) + px(72) : 0) -
-                                       (IsWindowVisible(U.mark) ? px(8) + px(104) : 0) - px(8), bar.bottom};
-        DrawTextW(dc, U.status, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SelectObject(dc, old);
+    if (U.canvas.w != rc.right || U.canvas.h != rc.bottom) {
+        img_destroy(&U.canvas);
+        img_create(&U.canvas, rc.right, rc.bottom);
     }
+    if (!U.canvas.px) {
+        FillRect(win, &rc, U.bg_brush);
+        EndPaint(h, &ps);
+        return;
+    }
+    Surf s = surf_img(&U.canvas, 0, 0);
+    const OcrPal *p = &U.pal;
+    int pad = px(PANEL_PAD), head = px(PANEL_HEAD_H), foot = px(PANEL_FOOT_H);
+    d_fill(&s, rc, p->bg);
+    d_fill(&s, (RECT){0, head - 1, rc.right, head}, p->hair);
+    d_fill(&s, (RECT){0, rc.bottom - foot, rc.right, rc.bottom - foot + 1}, p->hair);
+
+    /* Rounded body well (dark slate code box for Markdown, subtle card well otherwise) */
+    bool md_mode = U.as_table && U.as_md && !U.high_contrast;
+    ocr_round_box(&s, U.well_rc, (float)px(10), 1.f, md_mode ? p->md_bg : p->well, md_mode ? p->border : p->well_border);
+
+    /* Header title */
+    int title_right = rc.right - px(44);
+    if (U.has_table) {
+        RECT tr;
+        GetWindowRect(U.table, &tr);
+        MapWindowPoints(NULL, h, (POINT *)&tr, 2);
+        title_right = MINI(title_right, tr.left - px(8));
+    }
+    HGDIOBJ old = SelectObject(U.canvas.dc, U.font_bold);
+    SetBkMode(U.canvas.dc, TRANSPARENT);
+    SetTextColor(U.canvas.dc, ocr_cref(p->ink));
+    RECT htr = {pad, 0, MAXI(pad + 1, title_right), head};
+    DrawTextW(U.canvas.dc, T(SC_OCR), -1, &htr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+    /* Footer status */
+    if (U.status) {
+        SelectObject(U.canvas.dc, U.font_small);
+        SetTextColor(U.canvas.dc, ocr_cref(p->muted));
+        RECT tr_rc;
+        GetWindowRect(U.translate, &tr_rc);
+        MapWindowPoints(NULL, h, (POINT *)&tr_rc, 2);
+        RECT sr = {pad, rc.bottom - foot, MAXI(pad + 1, tr_rc.left - px(8)), rc.bottom};
+        DrawTextW(U.canvas.dc, U.status, -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+    SelectObject(U.canvas.dc, old);
+    GdiFlush();
+    BitBlt(win, 0, 0, rc.right, rc.bottom, U.canvas.dc, 0, 0, SRCCOPY);
     EndPaint(h, &ps);
 }
 
@@ -1177,16 +1590,27 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_PAINT: panel_paint(h); return 0;
     case WM_ERASEBKGND: return 1;
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lp;
+        if (item->CtlType == ODT_BUTTON) {
+            draw_panel_btn(item);
+            return TRUE;
+        }
+        break;
+    }
     case WM_CTLCOLOREDIT:
-    case WM_CTLCOLORSTATIC:
-        SetBkColor((HDC)wp, RGB(255, 255, 255));
-        return (LRESULT)U.white;
-    case WM_NCHITTEST: { /* the bar at the bottom moves the panel */
-        POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
+    case WM_CTLCOLORSTATIC: {
+        bool md_mode = U.as_table && U.as_md && !U.high_contrast;
+        SetTextColor((HDC)wp, ocr_cref(md_mode ? U.pal.md_ink : U.pal.ink));
+        SetBkColor((HDC)wp, ocr_cref(md_mode ? U.pal.md_bg : U.pal.well));
+        return (LRESULT)(md_mode ? U.md_brush : U.well_brush);
+    }
+    case WM_NCHITTEST: { /* the empty header or footer moves the panel */
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         RECT rc;
         ScreenToClient(h, &p);
         GetClientRect(h, &rc);
-        return p.y >= rc.bottom - px(44) ? HTCAPTION : HTCLIENT;
+        return (p.y < px(PANEL_HEAD_H) || p.y >= rc.bottom - px(PANEL_FOOT_H)) ? HTCAPTION : HTCLIENT;
     }
     case WM_COMMAND:
         if (LOWORD(wp) == ID_EDIT && HIWORD(wp) == EN_CHANGE) {
@@ -1200,19 +1624,25 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         } else if (LOWORD(wp) == ID_COPY) {
             panel_copy();
         } else if (LOWORD(wp) == ID_TABLE || LOWORD(wp) == ID_MD) {
-            U.as_table = SendMessageW(U.table, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            U.as_md = SendMessageW(U.mark, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            ShowWindow(U.mark, U.as_table ? SW_SHOW : SW_HIDE);
+            if (LOWORD(wp) == ID_TABLE)
+                U.as_table = !U.as_table;
+            else
+                U.as_md = !U.as_md;
+            ShowWindow(U.mark, (U.has_table && U.as_table) ? SW_SHOW : SW_HIDE);
             if (U.as_table && U.as_md)
                 md_build();
             edit_make();
-        } else if (LOWORD(wp) == IDCANCEL) {
+            panel_layout();
+            InvalidateRect(U.table, NULL, FALSE);
+            InvalidateRect(U.mark, NULL, FALSE);
+        } else if (LOWORD(wp) == ID_CLOSE || LOWORD(wp) == IDCANCEL) {
             panel_hide(true);
         }
         return 0;
     case WM_DESTROY: /* the capture window took it along */
         tr_picture_release(U.picture); U.picture = NULL;
-        U.panel = U.edit = U.copy = U.table = U.mark = U.translate = NULL;
+        img_destroy(&U.canvas);
+        U.panel = U.edit = U.copy = U.table = U.mark = U.translate = U.close_btn = U.hover_btn = NULL;
         return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
@@ -1226,7 +1656,13 @@ static void panel_move(void)
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(MonitorFromRect(sel, MONITOR_DEFAULTTONEAREST), &mi);
     const RECT *mon = &mi.rcMonitor;
-    int gap = px(8), least = px(340), pw = MAXI(U.pw, least), x;
+    int head_need = btn_text_w(U.font_bold, T(SC_OCR)) + px(68);
+    if (U.has_table)
+        head_need += MAXI(px(58), btn_text_w(U.font_small, T(OCR_TABLE)) + px(22)) + px(6) +
+                     MAXI(px(76), btn_text_w(U.font_small, L"Markdown") + px(22)) + px(6);
+    int foot_need = MAXI(px(84), btn_text_w(U.font_bold, T(OCR_COPY)) + px(28)) +
+                    MAXI(px(84), btn_text_w(U.font_small, T(TR_TRANSLATE)) + px(24)) + px(64);
+    int gap = px(8), least = MAXI(px(360), MAXI(head_need, foot_need)), pw = MAXI(U.pw, least), x;
     int right = mon->right - gap - (sel->right + gap), left = sel->left - gap - (mon->left + gap);
     if (right >= least) {
         pw = MINI(pw, right);
@@ -1238,7 +1674,7 @@ static void panel_move(void)
         pw = MINI(least, mon->right - mon->left - 2 * gap);
         x = mon->right - gap - pw;
     }
-    int ph = CLAMPI(sel->bottom - sel->top, px(220), MAXI(px(220), mon->bottom - mon->top - 2 * gap));
+    int ph = CLAMPI(sel->bottom - sel->top, px(240), MAXI(px(240), mon->bottom - mon->top - 2 * gap));
     ph = MINI(ph, mon->bottom - mon->top - 2 * gap);
     int y = CLAMPI(sel->top, mon->top + gap, MAXI(mon->top + gap, mon->bottom - gap - ph));
     SetWindowPos(U.panel, HWND_TOP, x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -1265,40 +1701,49 @@ static void panel_place(const Wire *w)
         wc.lpszClassName = PANEL_CLASS;
         RegisterClassW(&wc);
         U.s = s;
-        if (U.font)
-            DeleteObject(U.font);
-        U.font = ui_font(s, 14.f);
-        if (!U.white)
-            U.white = CreateSolidBrush(RGB(255, 255, 255));
+        if (U.font) DeleteObject(U.font);
+        if (U.font_bold) DeleteObject(U.font_bold);
+        if (U.font_small) DeleteObject(U.font_small);
+        if (U.mono_font) DeleteObject(U.mono_font);
+        U.font = ui_font_w(s, 13.5f, FW_NORMAL);
+        U.font_bold = ui_font_w(s, 13.f, FW_SEMIBOLD);
+        U.font_small = ui_font_w(s, 12.f, FW_NORMAL);
+        U.mono_font = CreateFontW(-px(12.5f), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                  FIXED_PITCH | FF_MODERN, mono_font_face());
         U.panel = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, PANEL_CLASS, L"CapGo",
                                   WS_POPUP | WS_CLIPCHILDREN, 0, 0, 0, 0, owner, NULL, wc.hInstance, NULL);
         if (!U.panel)
             return;
-        int round = 2; /* DWMWCP_ROUND, Windows 11; ignored before */
-        DwmSetWindowAttribute(U.panel, 33, &round, sizeof round);
-        U.translate = CreateWindowExW(0, L"BUTTON", T(TR_TRANSLATE), WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, U.panel,
-                                      (HMENU)(INT_PTR)TR_SEND, wc.hInstance, NULL);
-        SendMessageW(U.translate, WM_SETFONT, (WPARAM)U.font, 0);
-        U.copy = CreateWindowExW(0, L"BUTTON", T(OCR_COPY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 0, 0, U.panel,
-                                 (HMENU)(INT_PTR)ID_COPY, wc.hInstance, NULL);
-        U.table = CreateWindowExW(0, L"BUTTON", T(OCR_TABLE), WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, U.panel,
-                                  (HMENU)(INT_PTR)ID_TABLE, wc.hInstance, NULL);
-        U.mark = CreateWindowExW(0, L"BUTTON", L"Markdown", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, 0, 0, 0, 0, U.panel,
-                                 (HMENU)(INT_PTR)ID_MD, wc.hInstance, NULL);
-        SendMessageW(U.copy, WM_SETFONT, (WPARAM)U.font, 0);
-        SendMessageW(U.table, WM_SETFONT, (WPARAM)U.font, 0);
-        SendMessageW(U.mark, WM_SETFONT, (WPARAM)U.font, 0);
+        panel_sync_theme();
+        U.close_btn = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0, U.panel,
+                                      (HMENU)(INT_PTR)ID_CLOSE, wc.hInstance, NULL);
+        U.translate = CreateWindowExW(0, L"BUTTON", T(TR_TRANSLATE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                      0, 0, 0, 0, U.panel, (HMENU)(INT_PTR)TR_SEND, wc.hInstance, NULL);
+        U.copy = CreateWindowExW(0, L"BUTTON", T(OCR_COPY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                 0, 0, 0, 0, U.panel, (HMENU)(INT_PTR)ID_COPY, wc.hInstance, NULL);
+        U.table = CreateWindowExW(0, L"BUTTON", T(OCR_TABLE), WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
+                                  0, 0, 0, 0, U.panel, (HMENU)(INT_PTR)ID_TABLE, wc.hInstance, NULL);
+        U.mark = CreateWindowExW(0, L"BUTTON", L"Markdown", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
+                                 0, 0, 0, 0, U.panel, (HMENU)(INT_PTR)ID_MD, wc.hInstance, NULL);
+        hook_panel_btn(U.close_btn, 0);
+        hook_panel_btn(U.translate, 1);
+        hook_panel_btn(U.copy, 2);
+        hook_panel_btn(U.table, 3);
+        hook_panel_btn(U.mark, 4);
         U.plain.n = U.tab.n = 0;
-        U.as_table = false;
+        U.has_table = U.as_table = false;
         U.status = NULL;
     }
     bool fresh = !IsWindowVisible(U.panel);
-    if (fresh)
+    if (fresh) {
         U.pw = 0;
+        panel_sync_theme();
+    }
     panel_move();
     if (fresh) { /* empty until this selection's text is here */
         U.plain.n = U.tab.n = 0;
-        U.as_table = false;
+        U.has_table = U.as_table = false;
         ShowWindow(U.table, SW_HIDE);
         ShowWindow(U.mark, SW_HIDE);
         edit_make();
@@ -1319,20 +1764,21 @@ static void panel_fill(Result *r)
     U.plain = r->plain, U.tab = r->tab;
     memset(&r->plain, 0, sizeof r->plain);
     memset(&r->tab, 0, sizeof r->tab);
+    U.has_table = r->table;
     U.as_table = r->table;
     ShowWindow(U.table, r->table ? SW_SHOW : SW_HIDE);
-    SendMessageW(U.table, BM_SETCHECK, r->table ? BST_CHECKED : BST_UNCHECKED, 0);
     ShowWindow(U.mark, r->table ? SW_SHOW : SW_HIDE);
-    SendMessageW(U.mark, BM_SETCHECK, U.as_md ? BST_CHECKED : BST_UNCHECKED, 0);
     if (r->table && U.as_md)
         md_build();
     edit_make();
     if (!r->good)
         SetWindowTextW(U.edit, r->why); /* the reason, whole: the line at the bottom has no room for it */
-    int want = r->table ? MINI(U.table_px + px(10) + GetSystemMetrics(SM_CXVSCROLL) + px(12), px(680)) : 0;
+    int want = r->table ? MINI(U.table_px + px(38) + GetSystemMetrics(SM_CXVSCROLL) + px(12), px(680)) : 0;
     if (want != U.pw) { /* a table: wide enough for its columns, if the screen has the room */
         U.pw = want;
         panel_move();
+    } else {
+        panel_layout();
     }
     EnableWindow(U.copy, U.plain.n > 0);
     EnableWindow(U.translate, U.plain.n > 0 && U.picture);

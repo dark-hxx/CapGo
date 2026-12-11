@@ -89,6 +89,7 @@ O:      .space OV_BYTES
 .Lf_half:       .long 0x3F000000        /* 0.5f */
 .Lf_1_5:        .long 0x3FC00000        /* 1.5f */
 .Lf_7:          .long 0x40E00000        /* 7.0f */
+.Lf_8:          .long 0x41000000        /* 8.0f */
 .Lf_12:         .long 0x41400000        /* 12.0f */
 .Lf_1_05:       .long 0x3F866666        /* 1.05f */
 .Lf_1_25:       .long 0x3FA00000        /* 1.25f */
@@ -98,15 +99,15 @@ O:      .space OV_BYTES
         .endif
 /* the bars' colors, by P_* (ov_layout.inc) */
         .globl kPalLight
-kPalLight:      .long 0xF7F7F7, 0xBDBDBD, 0xD0D0D0, 0xCCE4F7, 0xE5E5E5, 0xD4D4D4, 0x333333, 0x005FB8, 0xB4B4B4, 0x107C10
-                .long 0xFFFFFF, 0x9E9E9E, 0x005FB8, 0x8A8A8A, 0xFFFFFF, 0x8C8C8C, 0x1F1F1F, 0x505050, 0xC06000, 0x1A8CFF
+kPalLight:      .long 0xFFFFFF, 0xD1D5DB, 0xE2E8F0, 0xDBEAFE, 0xF1F5F9, 0xE2E8F0, 0x334155, 0x2563EB, 0x94A3B8, 0x16A34A
+                .long 0xFFFFFF, 0x64748B, 0x2563EB, 0xCBD5E1, 0x0F172A, 0x334155, 0xF8FAFC, 0x475569, 0xD97706, 0x2563EB
         .globl kPalDark
-kPalDark:       .long 0x2B2B2B, 0x4F4F4F, 0x4A4A4A, 0x1F4E79, 0x3D3D3D, 0x4A4A4A, 0xE4E4E4, 0x8CC8FF, 0x6A6A6A, 0x6CCB5F
-                .long 0x000000, 0x7A7A7A, 0x8CC8FF, 0x767676, 0x2B2B2B, 0x5A5A5A, 0xF0F0F0, 0xCFCFCF, 0xFFB060, 0x60B0FF
+kPalDark:       .long 0x1E293B, 0x334155, 0x334155, 0x1E3A5F, 0x334155, 0x475569, 0xE2E8F0, 0x60A5FA, 0x64748B, 0x22C55E
+                .long 0x0F172A, 0x94A3B8, 0x60A5FA, 0x475569, 0x0F172A, 0x334155, 0xF8FAFC, 0xCBD5E1, 0xF59E0B, 0x3B82F6
         .section .data$ov_colors,"dw"
         .balign 4
         .globl kColors
-kColors:        .long 0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0x000000, 0xFFFFFF, 0x1A8CFF
+kColors:        .long 0xEF4444, 0xF59E0B, 0x16A34A, 0x2563EB, 0x7C3AED, 0x0F172A, 0xFFFFFF, 0x06B6D4, 0x2563EB
         .section .rdata$ov_base,"dr"
 /* tool_px indexes these five as one table: keep them together, in this order */
         .globl kStroke
@@ -485,13 +486,12 @@ FUNC border_t
         ret
 ENDF
 
-/* int handle_sz(void): S(7) | 1 */
+/* int handle_sz(void): S(8) */
 FUNC handle_sz
         ENDPROLOG
-        movss xmm0, dword ptr [rip + .Lf_7]
+        movss xmm0, dword ptr [rip + .Lf_8]
         mulss xmm0, dword ptr o(OV_S)
         ROUND_MIN1
-        or eax, 1
         ret
 ENDF
 
@@ -503,10 +503,9 @@ FUNC ring_w
         mulss xmm0, xmm2
         ROUND_MIN1
         mov edx, eax
-        movss xmm0, dword ptr [rip + .Lf_7]
+        movss xmm0, dword ptr [rip + .Lf_8]
         mulss xmm0, xmm2
         ROUND_MIN1
-        or eax, 1
         lea eax, [rax + rdx + 3]
         ret
 ENDF

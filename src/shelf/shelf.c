@@ -33,6 +33,17 @@ Shelf g_shelf;
 static void shelf_sync_edges_visibility(void);
 static void shelf_open_on(HMONITOR mon, bool peek, bool pinned);
 static void shelf_close(void);
+static void shelf_position_window(bool repaint);
+
+static void shelf_set_hotkey_hint(const Config *cfg)
+{
+    g_shelf.hotkey_hint[0] = 0;
+    if (cfg && cfg->vk[HK_SHELF_TOGGLE]) {
+        hotkey_format(cfg->mod[HK_SHELF_TOGGLE], cfg->vk[HK_SHELF_TOGGLE], g_shelf.hotkey_hint);
+        if (!lstrcmpiW(g_shelf.hotkey_hint, L"none"))
+            g_shelf.hotkey_hint[0] = 0;
+    }
+}
 
 /* ---- cache directory & file helpers -------------------------------------- */
 
@@ -113,13 +124,8 @@ static void shelf_remove_at(int idx, bool delete_file)
     }
     shelf_layout(&g_shelf);
     shelf_sync_edges_visibility();
-    if (g_shelf.hwnd && IsWindowVisible(g_shelf.hwnd)) {
-        RECT wr;
-        GetWindowRect(g_shelf.hwnd, &wr);
-        int x = g_shelf.work_rc.left + ((g_shelf.work_rc.right - g_shelf.work_rc.left) - g_shelf.bar_w) / 2;
-        SetWindowPos(g_shelf.hwnd, HWND_TOPMOST, x, wr.top, g_shelf.bar_w, g_shelf.bar_h, SWP_NOACTIVATE);
-        InvalidateRect(g_shelf.hwnd, NULL, FALSE);
-    }
+    if (g_shelf.hwnd && IsWindowVisible(g_shelf.hwnd))
+        shelf_position_window(true);
 }
 
 static void shelf_prune_limit(void)
@@ -530,12 +536,15 @@ static float ease_out_cubic(float t)
     return 1.f - u * u * u;
 }
 
-static void shelf_position_window(void)
+static void shelf_position_window(bool repaint)
 {
     float e = ease_out_cubic(g_shelf.expand);
-    int top_gap = shelf_px(&g_shelf, 8.f);
     int x = g_shelf.work_rc.left + ((g_shelf.work_rc.right - g_shelf.work_rc.left) - g_shelf.bar_w) / 2;
-    int y = g_shelf.work_rc.top + top_gap + (int)lroundf((e - 1.f) * (float)(g_shelf.bar_h + top_gap));
+    int y = g_shelf.work_rc.top + (int)lroundf((e - 1.f) * (float)g_shelf.bar_h);
+    g_shelf.win_x = x;
+    g_shelf.win_y = y;
+    if (repaint || g_shelf.buf.w != g_shelf.bar_w || g_shelf.buf.h != g_shelf.bar_h)
+        shelf_present(&g_shelf);
     SetWindowPos(g_shelf.hwnd, HWND_TOPMOST, x, y, g_shelf.bar_w, g_shelf.bar_h,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
@@ -565,10 +574,7 @@ static void shelf_open_on(HMONITOR mon, bool peek, bool pinned)
     g_shelf.target_expand = 1.f;
     g_shelf.animating = true;
     g_shelf.expand = fmaxf(g_shelf.expand, g_shelf.drop_cue ? 0.35f : 0.12f);
-    SetLayeredWindowAttributes(g_shelf.hwnd, 0, 245, LWA_ALPHA);
-    shelf_position_window();
-    InvalidateRect(g_shelf.hwnd, NULL, FALSE);
-    UpdateWindow(g_shelf.hwnd);
+    shelf_position_window(true);
     SetTimer(g_shelf.hwnd, TIMER_ANIM, 16, NULL);
     if (peek && !pinned)
         SetTimer(g_shelf.hwnd, TIMER_PEEK, 2500, NULL);
@@ -643,7 +649,7 @@ static void shelf_update_hover(POINT pt)
     g_shelf.hover_hdr = 0;
 
     if (!g_shelf.drop_cue) {
-        int hdr_h = shelf_px(&g_shelf, 34.f);
+        int hdr_h = shelf_px(&g_shelf, 40.f);
         int view_l, view_r;
         shelf_view_bounds(&view_l, &view_r);
         if (PtInRect(&g_shelf.btn_dir_rc, pt)) {
@@ -875,8 +881,7 @@ static LRESULT shelf_handle_copydata(const COPYDATASTRUCT *cd)
             shelf_open_on(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), !keep_pinned, keep_pinned);
         } else if (IsWindowVisible(g_shelf.hwnd)) {
             shelf_layout(&g_shelf);
-            shelf_position_window();
-            InvalidateRect(g_shelf.hwnd, NULL, FALSE);
+            shelf_position_window(true);
         }
         return 1;
     }
@@ -886,13 +891,14 @@ static LRESULT shelf_handle_copydata(const COPYDATASTRUCT *cd)
         bool theme_changed = g_shelf.theme != cfg->theme;
         g_shelf.max_items = nmax;
         g_shelf.theme = cfg->theme;
+        Config latest;
+        config_load(&latest);
+        shelf_set_hotkey_hint(&latest);
         shelf_prune_limit();
         if (theme_changed || IsWindowVisible(g_shelf.hwnd)) {
             shelf_layout(&g_shelf);
-            if (IsWindowVisible(g_shelf.hwnd)) {
-                shelf_position_window();
-                InvalidateRect(g_shelf.hwnd, NULL, FALSE);
-            }
+            if (IsWindowVisible(g_shelf.hwnd))
+                shelf_position_window(true);
         }
         return 1;
     }
@@ -935,9 +941,10 @@ static LRESULT CALLBACK shelf_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        shelf_paint(&g_shelf, dc);
+        BeginPaint(h, &ps);
         EndPaint(h, &ps);
+        if (IsWindowVisible(h))
+            shelf_present(&g_shelf);
         return 0;
     }
     case WM_PRINTCLIENT:
@@ -947,6 +954,8 @@ static LRESULT CALLBACK shelf_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (lp && !lstrcmpW((const WCHAR *)lp, L"ImmersiveColorSet")) {
             shelf_layout(&g_shelf);
             InvalidateRect(h, NULL, FALSE);
+            if (g_shelf.preview_hwnd && IsWindowVisible(g_shelf.preview_hwnd))
+                InvalidateRect(g_shelf.preview_hwnd, NULL, FALSE);
         }
         return 0;
     case WM_DISPLAYCHANGE:
@@ -1111,11 +1120,10 @@ static LRESULT CALLBACK shelf_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             float dt = 16.f / 160.f;
             if (g_shelf.target_expand > g_shelf.expand) {
                 g_shelf.expand = fminf(1.f, g_shelf.expand + dt);
-                shelf_position_window();
+                shelf_position_window(false);
                 if (g_shelf.expand >= 1.f) {
                     g_shelf.animating = false;
                     KillTimer(h, TIMER_ANIM);
-                    InvalidateRect(h, NULL, FALSE);
                 }
             } else {
                 g_shelf.expand = fmaxf(0.f, g_shelf.expand - dt);
@@ -1126,7 +1134,7 @@ static LRESULT CALLBACK shelf_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                     shelf_sync_edges_visibility();
                     SetTimer(h, TIMER_IDLE, 20000, NULL);
                 } else {
-                    shelf_position_window();
+                    shelf_position_window(false);
                 }
             }
             return 0;
@@ -1165,6 +1173,7 @@ static LRESULT CALLBACK shelf_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                     shelf_free_item(&g_shelf.items[i]);
                 img_destroy(&g_shelf.buf);
                 img_destroy(&g_shelf.preview_img);
+                img_destroy(&g_shelf.preview_buf);
                 SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
             }
             return 0;
@@ -1216,9 +1225,10 @@ static LRESULT CALLBACK preview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        shelf_preview_paint(&g_shelf, dc);
+        BeginPaint(h, &ps);
         EndPaint(h, &ps);
+        if (IsWindowVisible(h))
+            shelf_preview_present(&g_shelf);
         return 0;
     }
     case WM_PRINTCLIENT:
@@ -1271,6 +1281,7 @@ int shelf_main(HINSTANCE inst, int argc, WCHAR **argv)
     g_shelf.inst = inst;
     g_shelf.max_items = CLAMPI(cfg.shelf_max_items, 5, 100);
     g_shelf.theme = cfg.theme;
+    shelf_set_hotkey_hint(&cfg);
     g_shelf.hover_idx = -1;
     g_shelf.drag_idx = -1;
     g_shelf.preview_idx = -1;
@@ -1299,18 +1310,14 @@ int shelf_main(HINSTANCE inst, int argc, WCHAR **argv)
                                    SHELF_CLASS, L"CapGo", WS_POPUP, 0, 0, 1, 1, NULL, NULL, inst, NULL);
     if (!g_shelf.hwnd)
         return 1;
-    int round = 2;
-    g_shelf.win11_round = SUCCEEDED(DwmSetWindowAttribute(g_shelf.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof round));
-    /* Keep visible to capture/remote-desktop tools (unlike the 4px edge sensor). */
-    SetLayeredWindowAttributes(g_shelf.hwnd, 0, 245, LWA_ALPHA);
+    int corner_off = 1; /* DWMWCP_DONOTROUND: SDF layer supplies custom 0 0 18px 18px corners */
+    DwmSetWindowAttribute(g_shelf.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_off, sizeof corner_off);
 
     g_shelf.preview_hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                                            SHELF_PREVIEW_CLASS, L"", WS_POPUP, 0, 0, 1, 1,
                                            NULL, NULL, inst, NULL);
-    if (g_shelf.preview_hwnd) {
-        DwmSetWindowAttribute(g_shelf.preview_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof round);
-        SetLayeredWindowAttributes(g_shelf.preview_hwnd, 0, 248, LWA_ALPHA);
-    }
+    if (g_shelf.preview_hwnd)
+        DwmSetWindowAttribute(g_shelf.preview_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_off, sizeof corner_off);
     shelf_sync_dwm(&g_shelf);
 
     g_shelf.fg_hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL,

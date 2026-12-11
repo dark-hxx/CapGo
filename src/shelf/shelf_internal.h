@@ -46,8 +46,10 @@ typedef struct {
 typedef struct {
     uint32_t bg;
     uint32_t border;
+    uint32_t preview_border;
     uint32_t divider;
     uint32_t header_pill;
+    uint32_t header_pill_hover;
     uint32_t card_bg;
     uint32_t card_well;
     uint32_t card_shadow;
@@ -59,6 +61,7 @@ typedef struct {
     uint32_t danger;
     uint32_t danger_soft;
     uint32_t text;
+    uint32_t subtle;
     uint32_t muted;
     uint32_t overlay_bg;
     uint32_t overlay_fg;
@@ -83,9 +86,11 @@ typedef struct {
     RECT work_rc;
     float scale;
     int bar_w, bar_h;
+    int win_x, win_y;
     int scroll_x, max_scroll;
     RECT prev_rc, next_rc;
     RECT btn_dir_rc, btn_clear_rc, btn_close_rc;
+    bool hdr_dir_text, hdr_clear_text;
 
     float expand, target_expand;
     bool animating;
@@ -103,15 +108,17 @@ typedef struct {
     int hover_hdr; /* 0 none, 1 dir, 2 clear, 3 close */
     int preview_idx;
     Img preview_img;
+    Img preview_buf;
     int preview_w, preview_h;
     int preview_orig_w, preview_orig_h;
+    int preview_x, preview_y, preview_win_w, preview_win_h;
 
     Img buf;
     WCHAR toast[64];
+    WCHAR hotkey_hint[48];
     int max_items;
     int theme;
     bool dark;
-    bool win11_round;
     int dwm_dark;
     int preview_dwm_dark;
     WCHAR cache_dir[MAX_PATH];
@@ -131,6 +138,8 @@ HFONT shelf_font(float s, float size);
 void shelf_sync_dwm(Shelf *s);
 void shelf_layout(Shelf *s);
 void shelf_paint(Shelf *s, HDC dst_dc);
+void shelf_present(Shelf *s);
 void shelf_preview_show(Shelf *s, int idx);
 void shelf_preview_hide(Shelf *s);
 void shelf_preview_paint(Shelf *s, HDC dst_dc);
+void shelf_preview_present(Shelf *s);

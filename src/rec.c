@@ -12,6 +12,7 @@
 #include <dwmapi.h>
 #include <math.h>
 #include <windowsx.h>
+#include <xmmintrin.h>
 
 #define REC_FRAME_CLASS L"CapGo.rec.frame"
 #define REC_CD_CLASS    L"CapGo.rec.cd"
@@ -71,14 +72,16 @@ static struct {
 
     /* windows */
     HWND frame, bar, cd, tip;
-    Img bar_img, frame_img;
-    HFONT font_ui, font_cd;
+    Img bar_img, frame_img, cd_img;
+    HFONT font_ui, font_mono, font_mono_sub, font_cd;
     RecBtn btns[12];
     int nbtn;
     int seps[4];
     int nsep;
     int hover, down;
     WCHAR tip_text[96];
+    int live_text_w, live_meta_w;
+    int ready_size_w, ready_audio_w;
 
     /* frame drag in Ready state */
     int drag_edges; /* EDGE_L/T/R/B or 15 = move */
@@ -94,6 +97,173 @@ static struct {
 } R;
 
 static int px(float v) { return (int)lroundf(v * R.s); }
+
+/* ---- SDF rounded rect & premultiplied-alpha layered helpers --------------------- */
+
+static float rec_absf(float x) { return x < 0.f ? -x : x; }
+
+static float rec_sqrtf(float x)
+{
+    return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x > 0.f ? x : 0.f)));
+}
+
+static float rec_clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static float rec_sdf_dist(float x, float y, float cx, float cy, float hx, float hy, float r)
+{
+    float qx = rec_absf(x + 0.5f - cx) - (hx - r);
+    float qy = rec_absf(y + 0.5f - cy) - (hy - r);
+    if (qx <= 0.f && qy <= 0.f)
+        return (qx > qy ? qx : qy) - r;
+    float ax = qx > 0.f ? qx : 0.f;
+    float ay = qy > 0.f ? qy : 0.f;
+    return rec_sqrtf(ax * ax + ay * ay) - r;
+}
+
+static uint32_t rec_blend_rgb(uint32_t dst, uint32_t src, int alpha)
+{
+    int inv = 255 - alpha;
+    uint32_t dr = (dst >> 16) & 0xFFu, dg = (dst >> 8) & 0xFFu, db = dst & 0xFFu;
+    uint32_t sr = (src >> 16) & 0xFFu, sg = (src >> 8) & 0xFFu, sb = src & 0xFFu;
+    uint32_t r = (dr * (uint32_t)inv + sr * (uint32_t)alpha + 127u) / 255u;
+    uint32_t g = (dg * (uint32_t)inv + sg * (uint32_t)alpha + 127u) / 255u;
+    uint32_t b = (db * (uint32_t)inv + sb * (uint32_t)alpha + 127u) / 255u;
+    return 0xFF000000u | (r << 16) | (g << 8) | b;
+}
+
+static uint32_t rec_premul(uint32_t rgb, int a)
+{
+    if (a <= 0)
+        return 0;
+    if (a >= 255)
+        return 0xFF000000u | (rgb & 0xFFFFFFu);
+    uint32_t r = (((rgb >> 16) & 0xFFu) * (uint32_t)a + 127u) / 255u;
+    uint32_t g = (((rgb >> 8) & 0xFFu) * (uint32_t)a + 127u) / 255u;
+    uint32_t b = ((rgb & 0xFFu) * (uint32_t)a + 127u) / 255u;
+    return ((uint32_t)a << 24) | (r << 16) | (g << 8) | b;
+}
+
+static void rec_round_fill(Img *buf, float l, float t, float r, float b, float radius,
+                           uint32_t col, int alpha)
+{
+    if (!buf || !buf->px || r <= l || b <= t || alpha <= 0)
+        return;
+    GdiFlush();
+    int x0 = MAXI(0, (int)l - 1), y0 = MAXI(0, (int)t - 1);
+    int x1 = MINI(buf->w, (int)r + 2), y1 = MINI(buf->h, (int)b + 2);
+    float cx = (l + r) * 0.5f, cy = (t + b) * 0.5f;
+    float hx = (r - l) * 0.5f, hy = (b - t) * 0.5f;
+    float rad = rec_clampf(radius, 0.f, hx < hy ? hx : hy);
+    int a_max = CLAMPI(alpha, 0, 255);
+    uint32_t rgb = col & 0xFFFFFFu;
+    for (int y = y0; y < y1; y++) {
+        uint32_t *row = buf->px + (size_t)y * (size_t)buf->w;
+        for (int x = x0; x < x1; x++) {
+            float d = rec_sdf_dist((float)x, (float)y, cx, cy, hx, hy, rad);
+            float cov = rec_clampf(0.5f - d, 0.f, 1.f);
+            if (cov <= 0.002f)
+                continue;
+            int a = (int)lroundf(cov * (float)a_max);
+            if (a >= 255)
+                row[x] = 0xFF000000u | rgb;
+            else if (a > 0)
+                row[x] = rec_blend_rgb(row[x], rgb, a);
+        }
+    }
+}
+
+static void rec_round_ring(Img *buf, float l, float t, float r, float b, float radius,
+                           float width, uint32_t col, int alpha)
+{
+    if (!buf || !buf->px || r <= l || b <= t || width <= 0.f || alpha <= 0)
+        return;
+    GdiFlush();
+    int x0 = MAXI(0, (int)l - 1), y0 = MAXI(0, (int)t - 1);
+    int x1 = MINI(buf->w, (int)r + 2), y1 = MINI(buf->h, (int)b + 2);
+    float cx = (l + r) * 0.5f, cy = (t + b) * 0.5f;
+    float hx = (r - l) * 0.5f, hy = (b - t) * 0.5f;
+    float rad = rec_clampf(radius, 0.f, hx < hy ? hx : hy);
+    int a_max = CLAMPI(alpha, 0, 255);
+    uint32_t rgb = col & 0xFFFFFFu;
+    for (int y = y0; y < y1; y++) {
+        uint32_t *row = buf->px + (size_t)y * (size_t)buf->w;
+        for (int x = x0; x < x1; x++) {
+            float d = rec_sdf_dist((float)x, (float)y, cx, cy, hx, hy, rad);
+            float cov = rec_clampf(0.5f - d, 0.f, 1.f) - rec_clampf(0.5f - d - width, 0.f, 1.f);
+            if (cov <= 0.002f)
+                continue;
+            int a = (int)lroundf(cov * (float)a_max);
+            if (a >= 255)
+                row[x] = 0xFF000000u | rgb;
+            else if (a > 0)
+                row[x] = rec_blend_rgb(row[x], rgb, a);
+        }
+    }
+}
+
+/* Fix interior GDI alpha (DrawTextW clears alpha to 0), composite anti-aliased border,
+ * and make pixels strictly outside the rounded SDF boundary completely transparent (0). */
+static void rec_panel_finish(Img *buf, float l, float t, float r, float b, float radius,
+                             float border_w, uint32_t border_col)
+{
+    if (!buf || !buf->px)
+        return;
+    GdiFlush();
+    float cx = (l + r) * 0.5f, cy = (t + b) * 0.5f;
+    float hx = (r - l) * 0.5f, hy = (b - t) * 0.5f;
+    float rad = rec_clampf(radius, 0.f, hx < hy ? hx : hy);
+    uint32_t br = (border_col >> 16) & 0xFFu;
+    uint32_t bg = (border_col >> 8) & 0xFFu;
+    uint32_t bb = border_col & 0xFFu;
+    float in_pad = border_w + 1.5f;
+    for (int y = 0; y < buf->h; y++) {
+        uint32_t *row = buf->px + (size_t)y * (size_t)buf->w;
+        bool mid_y = ((float)y + 0.5f) >= t + rad + in_pad && ((float)y + 0.5f) <= b - rad - in_pad;
+        for (int x = 0; x < buf->w; x++) {
+            if (mid_y && ((float)x + 0.5f) >= l + in_pad && ((float)x + 0.5f) <= r - in_pad) {
+                row[x] |= 0xFF000000u;
+                continue;
+            }
+            float d = rec_sdf_dist((float)x, (float)y, cx, cy, hx, hy, rad);
+            if (d >= 0.5f) {
+                row[x] = 0;
+            } else if (d <= -0.5f - border_w) {
+                row[x] |= 0xFF000000u;
+            } else {
+                float cov_out = rec_clampf(0.5f - d, 0.f, 1.f);
+                float cov_in = border_w > 0.f ? rec_clampf(0.5f - d - border_w, 0.f, 1.f) : cov_out;
+                float cov_b = cov_out - cov_in;
+                if (cov_out <= 0.002f) {
+                    row[x] = 0;
+                    continue;
+                }
+                uint32_t dst = row[x];
+                uint32_t dr = (dst >> 16) & 0xFFu, dg = (dst >> 8) & 0xFFu, db = dst & 0xFFu;
+                float cr = ((float)dr * cov_in + (float)br * cov_b) / cov_out;
+                float cg = ((float)dg * cov_in + (float)bg * cov_b) / cov_out;
+                float cb = ((float)db * cov_in + (float)bb * cov_b) / cov_out;
+                int a = CLAMPI((int)lroundf(cov_out * 255.f), 0, 255);
+                uint32_t rgb = ((uint32_t)CLAMPI((int)lroundf(cr), 0, 255) << 16) |
+                               ((uint32_t)CLAMPI((int)lroundf(cg), 0, 255) << 8) |
+                               (uint32_t)CLAMPI((int)lroundf(cb), 0, 255);
+                row[x] = rec_premul(rgb, a);
+            }
+        }
+    }
+}
+
+static void rec_ulw(HWND hwnd, const Img *im, const POINT *pt_dst, BYTE alpha)
+{
+    if (!hwnd || !IsWindow(hwnd) || !im || !im->dc || im->w <= 0 || im->h <= 0)
+        return;
+    SIZE sz = {im->w, im->h};
+    POINT pt_src = {0, 0};
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
+    UpdateLayeredWindow(hwnd, NULL, (POINT *)pt_dst, &sz, im->dc, &pt_src, 0, &bf, ULW_ALPHA);
+}
 
 static int parse_int(const WCHAR *s)
 {
@@ -144,6 +314,8 @@ static void rec_make_out_path(void)
 
 static void rec_bar_place(int bw, int bh, bool move_win);
 static void rec_bar_layout(void);
+static void rec_bar_update(const POINT *pt_dst);
+static void cd_update(const POINT *pt_dst);
 static void rec_start_countdown_or_run(void);
 static void rec_cancel_exit(void);
 static void rec_stop_click(void);
@@ -161,7 +333,10 @@ static LRESULT CALLBACK tip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         HDC dc = BeginPaint(h, &ps);
         RECT rc;
         GetClientRect(h, &rc);
-        uint32_t bg = ui_pal[P_TIP_BG], ed = ui_pal[P_TIP_EDGE], fg = ui_pal[P_TIP_TEXT];
+        bool dark_tip = (ui_pal == kPalDark) || (R.state != ST_READY);
+        uint32_t bg = dark_tip ? 0x0F172Au : 0xFFFFFFu;
+        uint32_t ed = dark_tip ? 0x334155u : 0xCBD5E1u;
+        uint32_t fg = dark_tip ? 0xF8FAFCu : 0x0F172Au;
         HBRUSH br = CreateSolidBrush(RGB(bg >> 16, bg >> 8 & 255, bg & 255));
         FillRect(dc, &rc, br);
         DeleteObject(br);
@@ -198,7 +373,7 @@ static void tip_show(const WCHAR *text, RECT btn_client)
         if (!R.tip)
             return;
         SetWindowDisplayAffinity(R.tip, 0x11);
-        int round = 1; /* DWMWCP_DONOTROUND: sharp 1px border like screenshot tooltip */
+        int round = 3; /* DWMWCP_ROUNDSMALL */
         DwmSetWindowAttribute(R.tip, 33, &round, sizeof round);
     }
     HDC dc = GetDC(R.tip);
@@ -257,13 +432,15 @@ static void frame_paint(HWND h)
         img_create(&R.frame_img, w, hgt);
     }
     if (R.frame_img.px) {
+        bool dark = ui_pal == kPalDark;
         Surf s = surf_img(&R.frame_img, 0, 0);
         if (R.state == ST_READY) {
-            d_fill(&s, rc, ACCENT);
-            /* Crisp inner accent outline + white corner brackets */
-            RECT inner = rect_inflate(rc, -px(2));
-            d_frame(&s, inner, MAXI(1, px(1)), 0xFFFFFFu);
-            int cl = px(14), t = R.frame_t;
+            uint32_t gap_col = dark ? 0x0F172Au : 0xFFFFFFu;
+            d_fill(&s, rc, gap_col);
+            for (int i = 0; i < R.frame_t; i++)
+                d_dash_frame(&s, rect_inflate(rc, -i), 0x2563EBu, gap_col, MAXI(6, px(8)));
+            /* Crisp corner L-brackets for clear resize affordance */
+            int cl = px(12), t = R.frame_t;
             RECT corners[8] = {
                 {0, 0, cl, t}, {0, 0, t, cl},
                 {w - cl, 0, w, t}, {w - t, 0, w, cl},
@@ -271,17 +448,20 @@ static void frame_paint(HWND h)
                 {w - cl, hgt - t, w, hgt}, {w - t, hgt - cl, w, hgt},
             };
             for (int i = 0; i < 8; i++)
-                d_fill(&s, corners[i], 0xFFFFFFu);
+                d_fill(&s, corners[i], 0x2563EBu);
         } else if (R.state == ST_COUNTDOWN) {
-            d_fill(&s, rc, ACCENT);
+            uint32_t gap_col = dark ? 0x0F172Au : 0xFFFFFFu;
+            d_fill(&s, rc, gap_col);
+            for (int i = 0; i < R.frame_t; i++)
+                d_dash_frame(&s, rect_inflate(rc, -i), 0x2563EBu, gap_col, MAXI(6, px(8)));
         } else if (R.paused) {
             /* Amber dashed border while paused */
-            d_fill(&s, rc, 0x2B2B2Fu);
+            d_fill(&s, rc, 0x1E293Bu);
             for (int i = 0; i < R.frame_t; i++)
-                d_dash_frame(&s, rect_inflate(rc, -i), 0xF5A623u, 0x3A3A40u, MAXI(6, px(8)));
+                d_dash_frame(&s, rect_inflate(rc, -i), 0xF59E0Bu, 0x1E293Bu, MAXI(6, px(8)));
         } else {
-            /* Solid crimson border while actively recording */
-            d_fill(&s, rc, 0xE5484Du);
+            /* Solid red border while actively recording */
+            d_fill(&s, rc, 0xEF4444u);
         }
         BitBlt(dc, 0, 0, w, hgt, R.frame_img.dc, 0, 0, SRCCOPY);
     }
@@ -352,7 +532,7 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 win_move_frame(R.frame, R.rc, R.frame_t);
                 InvalidateRect(R.frame, NULL, FALSE);
                 rec_bar_place(R.bar_img.w, R.bar_img.h, true);
-                InvalidateRect(R.bar, NULL, FALSE);
+                rec_bar_update(NULL);
             }
             return 0;
         }
@@ -379,12 +559,48 @@ static void frame_set_live_style(bool live)
     else
         ex &= ~WS_EX_TRANSPARENT;
     SetWindowLongPtrW(R.frame, GWL_EXSTYLE, ex);
-    R.frame_t = live ? MAXI(2, px(3)) : MAXI(5, px(6));
+    R.frame_t = live ? MAXI(2, px(2)) : MAXI(2, px(3));
     win_move_frame(R.frame, R.rc, R.frame_t);
     InvalidateRect(R.frame, NULL, FALSE);
 }
 
 /* ---- 3-2-1 countdown badge ------------------------------------------------------ */
+
+static void cd_update(const POINT *pt_dst)
+{
+    if (!R.cd || !IsWindow(R.cd))
+        return;
+    RECT rc;
+    GetClientRect(R.cd, &rc);
+    int sz = rc.right;
+    if (sz <= 0 || rc.bottom <= 0)
+        return;
+    if (R.cd_img.w != sz || R.cd_img.h != rc.bottom) {
+        img_destroy(&R.cd_img);
+        img_create(&R.cd_img, sz, rc.bottom);
+    }
+    if (!R.cd_img.px)
+        return;
+    memset(R.cd_img.px, 0, (size_t)sz * (size_t)rc.bottom * 4);
+    float pad = 2.f;
+    float cx = (float)sz * 0.5f, cy = (float)rc.bottom * 0.5f;
+    float rad = (float)sz * 0.5f - pad;
+    float ring_w = (float)MAXI(2, px(3));
+    Surf s = surf_img(&R.cd_img, 0, 0);
+    d_fill(&s, rc, 0x0F172Au);
+    rec_round_ring(&R.cd_img, pad + ring_w, pad + ring_w, (float)sz - pad - ring_w,
+                   (float)rc.bottom - pad - ring_w, rad - ring_w, (float)MAXI(1, px(2)), 0x1E293Bu, 255);
+    WCHAR t[4] = {(WCHAR)(L'0' + CLAMPI(R.cd_val, 1, 9)), 0};
+    HGDIOBJ old = SelectObject(R.cd_img.dc, R.font_cd);
+    SetBkMode(R.cd_img.dc, TRANSPARENT);
+    SetTextColor(R.cd_img.dc, RGB(248, 250, 252));
+    RECT tr = {0, 0, sz, rc.bottom};
+    DrawTextW(R.cd_img.dc, t, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(R.cd_img.dc, old);
+    (void)cx; (void)cy;
+    rec_panel_finish(&R.cd_img, pad, pad, (float)sz - pad, (float)rc.bottom - pad, rad, ring_w, 0x2563EBu);
+    rec_ulw(R.cd, &R.cd_img, pt_dst, 244);
+}
 
 static LRESULT CALLBACK cd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -392,24 +608,8 @@ static LRESULT CALLBACK cd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 1;
     if (m == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        RECT rc;
-        GetClientRect(h, &rc);
-        Img im;
-        if (img_create(&im, rc.right, rc.bottom)) {
-            Surf s = surf_img(&im, 0, 0);
-            d_fill(&s, rc, ui_pal[P_BG]);
-            d_frame(&s, rc, MAXI(1, px(2)), ACCENT);
-            WCHAR t[4] = {(WCHAR)(L'0' + CLAMPI(R.cd_val, 1, 9)), 0};
-            HGDIOBJ old = SelectObject(im.dc, R.font_cd);
-            SetBkMode(im.dc, TRANSPARENT);
-            uint32_t fg = ui_pal[P_ICON];
-            SetTextColor(im.dc, RGB(fg >> 16, fg >> 8 & 255, fg & 255));
-            DrawTextW(im.dc, t, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            SelectObject(im.dc, old);
-            BitBlt(dc, 0, 0, rc.right, rc.bottom, im.dc, 0, 0, SRCCOPY);
-            img_destroy(&im);
-        }
+        BeginPaint(h, &ps);
+        cd_update(NULL);
         EndPaint(h, &ps);
         return 0;
     }
@@ -486,9 +686,24 @@ static RECT bar_btn_rc(int id)
     return (RECT){0, 0, 0, 0};
 }
 
+static int measure_text_w(HFONT font, const WCHAR *text)
+{
+    if (!text || !text[0])
+        return 0;
+    HDC dc = GetDC(NULL);
+    if (!dc)
+        return 0;
+    HGDIOBJ old = SelectObject(dc, font ? font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+    SIZE sz = {0, 0};
+    GetTextExtentPoint32W(dc, text, lstrlenW(text), &sz);
+    SelectObject(dc, old);
+    ReleaseDC(NULL, dc);
+    return (int)sz.cx;
+}
+
 static void rec_bar_place(int bw, int bh, bool move_win)
 {
-    int gap = R.frame_t + px(6);
+    int gap = R.frame_t + px(8);
     int wx = R.rc.right - bw;
     int wy = R.rc.bottom + gap;
     if (wy + bh > R.work_rc.bottom)
@@ -507,42 +722,69 @@ static void rec_bar_layout(void)
 {
     R.nbtn = 0;
     R.nsep = 0;
-    int pad = px(4), bs = px(30), by = pad, bh = 2 * pad + bs;
-    int x = pad + px(6);
     if (R.state == ST_READY) {
-        x += px(74); /* size readout: e.g. 1920x1080 */
+        int pad_x = px(10), pad_y = px(6), bs = px(30), by = pad_y, bh = 2 * pad_y + bs, gap = px(4);
+        WCHAR sz_txt[32];
+        wsprintfW(sz_txt, L"%d \x00D7 %d", R.rc.right - R.rc.left, R.rc.bottom - R.rc.top);
+        int sw = MAXI(px(76), measure_text_w(R.font_mono, sz_txt) + px(6));
+        R.ready_size_w = sw;
+        int aw = MAXI(px(64), measure_text_w(R.font_ui, audio_label(R.audio)) + px(30));
+        R.ready_audio_w = aw;
+
+        int x = pad_x;
+        x += sw;
         add_sep(&x);
-        add_btn(RB_FMT, x, by, px(38), bs); x += px(38);
-        add_btn(RB_FPS, x, by, px(48), bs); x += px(48);
+        add_btn(RB_FMT, x, by, px(42), bs); x += px(42) + gap;
+        add_btn(RB_FPS, x, by, px(54), bs); x += px(54);
         if (R.format == REC_FMT_MP4) {
-            add_btn(RB_AUDIO, x, by, px(72), bs); x += px(72);
+            x += gap;
+            add_btn(RB_AUDIO, x, by, aw, bs); x += aw;
         }
         add_sep(&x);
-        add_btn(RB_CURSOR, x, by, bs, bs); x += bs;
-        add_btn(RB_CLICKFX, x, by, bs, bs); x += bs;
-        add_btn(RB_COUNTDOWN, x, by, bs, bs); x += bs;
+        add_btn(RB_CURSOR, x, by, bs, bs); x += bs + gap;
+        add_btn(RB_CLICKFX, x, by, bs, bs); x += bs + gap;
+        add_btn(RB_COUNTDOWN, x, by, px(34), bs); x += px(34);
         add_sep(&x);
-        add_btn(RB_START, x, by, bs, bs); x += bs;
+        add_btn(RB_START, x, by, px(38), bs); x += px(38) + gap;
         add_btn(RB_CANCEL, x, by, bs, bs); x += bs;
-        x += pad;
-    } else {
-        /* Live recording bar: [dot + time · fmt · size] | [cur] [mute?] [pause] | [discard] [stop] */
-        x += px(180);
-        add_sep(&x);
-        add_btn(RB_L_CURSOR, x, by, bs, bs); x += bs;
-        if (R.audio_active) {
-            add_btn(RB_L_MUTE, x, by, bs, bs); x += bs;
+        x += pad_x;
+
+        int bw = x;
+        if (R.bar_img.w != bw || R.bar_img.h != bh) {
+            img_destroy(&R.bar_img);
+            img_create(&R.bar_img, bw, bh);
         }
-        add_btn(RB_L_PAUSE, x, by, bs, bs); x += bs;
+    } else {
+        /* Dark capsule pill: [glow dot + REC 00:24] | [MP4 · 60fps · 1.2 MB] | [cur] [mute?] [pause] | [discard] [stop] */
+        int pad_x = px(12), bs = px(26), bh = px(40), by = (bh - bs) / 2, gap = px(5);
+        int dot_zone = px(18);
+        int t_w = MAXI(px(74), measure_text_w(R.font_mono, L"REC 0:00:00") + px(4));
+        int m_w = MAXI(px(126), measure_text_w(R.font_mono_sub, L"MP4 \x00B7 60fps \x00B7 999.9 MB") + px(4));
+        int pw = measure_text_w(R.font_mono_sub, T(REC_PAUSED)) + px(6);
+        int svw = measure_text_w(R.font_mono_sub, T(REC_SAVING)) + px(6);
+        m_w = MAXI(m_w, MAXI(pw, svw));
+        R.live_text_w = t_w;
+        R.live_meta_w = m_w;
+
+        int x = pad_x + dot_zone + t_w;
         add_sep(&x);
-        add_btn(RB_L_DISCARD, x, by, bs, bs); x += bs;
-        add_btn(RB_L_STOP, x, by, bs, bs); x += bs;
-        x += pad;
-    }
-    int bw = x;
-    if (R.bar_img.w != bw || R.bar_img.h != bh) {
-        img_destroy(&R.bar_img);
-        img_create(&R.bar_img, bw, bh);
+        x += m_w;
+        add_sep(&x);
+        add_btn(RB_L_CURSOR, x, by, px(28), bs); x += px(28) + gap;
+        if (R.audio_active) {
+            add_btn(RB_L_MUTE, x, by, px(28), bs); x += px(28) + gap;
+        }
+        add_btn(RB_L_PAUSE, x, by, px(28), bs); x += px(28);
+        add_sep(&x);
+        add_btn(RB_L_DISCARD, x, by, px(28), bs); x += px(28) + gap;
+        add_btn(RB_L_STOP, x, by, px(36), bs); x += px(36);
+        x += pad_x;
+
+        int bw = x;
+        if (R.bar_img.w != bw || R.bar_img.h != bh) {
+            img_destroy(&R.bar_img);
+            img_create(&R.bar_img, bw, bh);
+        }
     }
 }
 
@@ -555,7 +797,7 @@ static void draw_label_in(HDC dc, HFONT font, RECT rc, const WCHAR *text, uint32
     SelectObject(dc, old);
 }
 
-static void rec_time_str(WCHAR *out, int cap, bool with_paused)
+static void rec_time_str(WCHAR *out, int cap, bool with_prefix)
 {
     if (R.state == ST_SAVING) {
         lstrcpynW(out, T(REC_SAVING), cap);
@@ -574,38 +816,45 @@ static void rec_time_str(WCHAR *out, int cap, bool with_paused)
         wsprintfW(tm, L"%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
     else
         wsprintfW(tm, L"%02d:%02d", sec / 60, sec % 60);
-    if (with_paused && R.paused)
-        wsprintfW(out, L"%s \x00B7 %s", tm, T(REC_PAUSED));
+    if (with_prefix)
+        wsprintfW(out, L"REC %s", tm);
     else
         lstrcpynW(out, tm, cap);
 }
 
-static void rec_bar_paint(HWND h)
+static void rec_bar_paint_buf(void)
 {
-    PAINTSTRUCT ps;
-    HDC win = BeginPaint(h, &ps);
-    if (!R.bar_img.px) {
-        EndPaint(h, &ps);
+    if (!R.bar_img.px)
         return;
-    }
-    RECT all = {0, 0, R.bar_img.w, R.bar_img.h};
+    int bw = R.bar_img.w, bh = R.bar_img.h;
+    RECT all = {0, 0, bw, bh};
     Surf s = surf_img(&R.bar_img, 0, 0);
-    d_fill(&s, all, ui_pal[P_BG]);
-    d_frame(&s, all, 1, ui_pal[P_EDGE]);
+    bool dark = ui_pal == kPalDark;
 
-    int pad = px(4);
-    for (int i = 0; i < R.nsep; i++) {
-        RECT sep = {R.seps[i], pad + px(6), R.seps[i] + 1, all.bottom - pad - px(6)};
-        d_fill(&s, sep, ui_pal[P_SEP]);
-    }
-
-    float isz = (float)px(18);
     if (R.state == ST_READY) {
-        WCHAR sz_txt[32];
-        wsprintfW(sz_txt, L"%d\x00D7%d", R.rc.right - R.rc.left, R.rc.bottom - R.rc.top);
-        RECT sr = {pad + px(6), 0, pad + px(6) + px(74), all.bottom};
-        draw_label_in(R.bar_img.dc, R.font_ui, sr, sz_txt, ui_pal[P_NOTE], DT_LEFT);
+        uint32_t bg = dark ? 0x1E293Bu : 0xFFFFFFu;
+        uint32_t edge = dark ? 0x334155u : 0xD1D5DBu;
+        uint32_t sep_c = dark ? 0x334155u : 0xE2E8F0u;
+        uint32_t pill_bg = dark ? 0x334155u : 0xF1F5F9u;
+        uint32_t pill_hov = dark ? 0x475569u : 0xE2E8F0u;
+        uint32_t pill_dn = dark ? 0x1E293Bu : 0xCBD5E1u;
+        uint32_t ink = dark ? 0xF8FAFCu : 0x0F172Au;
+        uint32_t muted = dark ? 0x94A3B8u : 0x475569u;
+        uint32_t dis_c = dark ? 0x475569u : 0x94A3B8u;
 
+        d_fill(&s, all, bg);
+        for (int i = 0; i < R.nsep; i++) {
+            RECT sep = {R.seps[i], px(10), R.seps[i] + 1, bh - px(10)};
+            d_fill(&s, sep, sep_c);
+        }
+
+        WCHAR sz_txt[32];
+        wsprintfW(sz_txt, L"%d \x00D7 %d", R.rc.right - R.rc.left, R.rc.bottom - R.rc.top);
+        RECT sr = {px(10), 0, px(10) + R.ready_size_w, bh};
+        draw_label_in(R.bar_img.dc, R.font_mono, sr, sz_txt, ink, DT_CENTER);
+
+        float isz = (float)px(16);
+        float btn_rad = (float)px(7);
         for (int i = 0; i < R.nbtn; i++) {
             int id = R.btns[i].id;
             RECT b = R.btns[i].rc;
@@ -614,12 +863,29 @@ static void rec_bar_paint(HWND h)
                           (id == RB_CLICKFX && R.opt_cursor && R.click_fx) ||
                           (id == RB_AUDIO && R.format == REC_FMT_MP4 && R.audio != REC_AUD_OFF) ||
                           (id == RB_COUNTDOWN && R.countdown > 0);
-            if (active)
-                d_fill(&s, rect_inflate(b, -px(2)), ui_pal[P_ON]);
-            else if (!disabled && R.hover == id)
-                d_fill(&s, rect_inflate(b, -px(2)), ui_pal[R.down == id ? P_DOWN : P_HOVER]);
+            bool hov = !disabled && R.hover == id;
+            bool dn = hov && R.down == id;
 
-            uint32_t fg = ui_pal[disabled ? P_ICON_OFF : (id == RB_START) ? P_OK : active ? P_ICON_ON : P_ICON];
+            uint32_t bfill = pill_bg;
+            uint32_t fg = disabled ? dis_c : muted;
+            if (id == RB_START) {
+                bfill = dn ? 0xB91C1Cu : hov ? 0xDC2626u : 0xEF4444u;
+                fg = 0xFFFFFFu;
+            } else if (id == RB_CANCEL) {
+                bfill = dn ? (dark ? 0x991B1Bu : 0xFECACAu)
+                      : hov ? (dark ? 0x7F1D1Du : 0xFEE2E2u)
+                            : pill_bg;
+                fg = hov ? (dark ? 0xFCA5A5u : 0xEF4444u) : muted;
+            } else if (active) {
+                bfill = dn ? 0x1E40AFu : hov ? 0x1D4ED8u : 0x2563EBu;
+                fg = 0xFFFFFFu;
+            } else {
+                bfill = dn ? pill_dn : hov ? pill_hov : pill_bg;
+                if (!disabled)
+                    fg = (id == RB_FMT || id == RB_FPS) ? ink : muted;
+            }
+            rec_round_fill(&R.bar_img, (float)b.left, (float)b.top, (float)b.right, (float)b.bottom, btn_rad, bfill, 255);
+
             if (id == RB_START) {
                 d_icon(&s, IC_PLAY, (float)(b.left + b.right) * 0.5f - isz * 0.5f,
                        (float)(b.top + b.bottom) * 0.5f - isz * 0.5f, isz, fg);
@@ -631,17 +897,17 @@ static void rec_bar_paint(HWND h)
                 draw_label_in(R.bar_img.dc, R.font_ui, b, t, fg, DT_CENTER);
             } else if (id == RB_AUDIO) {
                 int ic = R.audio == REC_AUD_OFF ? IC_VOLUME_OFF : R.audio == REC_AUD_MIC ? IC_MIC : IC_VOLUME;
-                float aisz = (float)px(15);
-                d_icon(&s, ic, (float)(b.left + px(5)), (float)(b.top + b.bottom) * 0.5f - aisz * 0.5f, aisz, fg);
-                RECT tr = {b.left + px(23), b.top, b.right - px(3), b.bottom};
+                float aisz = (float)px(14);
+                d_icon(&s, ic, (float)(b.left + px(7)), (float)(b.top + b.bottom) * 0.5f - aisz * 0.5f, aisz, fg);
+                RECT tr = {b.left + px(24), b.top, b.right - px(6), b.bottom};
                 draw_label_in(R.bar_img.dc, R.font_ui, tr, audio_label(R.audio), fg, DT_LEFT);
             } else if (id == RB_CURSOR) {
                 d_icon(&s, IC_CURSOR, (float)(b.left + b.right) * 0.5f - isz * 0.5f,
                        (float)(b.top + b.bottom) * 0.5f - isz * 0.5f, isz, fg);
             } else if (id == RB_CLICKFX) {
                 float cx = (float)(b.left + b.right) * 0.5f, cy = (float)(b.top + b.bottom) * 0.5f;
-                d_ellipse(&s, cx, cy, (float)px(7), (float)px(7), 1.5f * R.s, fg, 220);
-                d_disc(&s, cx, cy, (float)px(3), fg, 255);
+                d_ellipse(&s, cx, cy, (float)px(6.5f), (float)px(6.5f), 1.5f * R.s, fg, 225);
+                d_disc(&s, cx, cy, (float)px(2.8f), fg, 255);
             } else if (id == RB_COUNTDOWN) {
                 draw_label_in(R.bar_img.dc, R.font_ui, b, R.countdown > 0 ? L"3s" : L"0s", fg, DT_CENTER);
             } else if (id == RB_CANCEL) {
@@ -649,50 +915,89 @@ static void rec_bar_paint(HWND h)
                        (float)(b.top + b.bottom) * 0.5f - isz * 0.5f, isz, fg);
             }
         }
+        rec_panel_finish(&R.bar_img, 0.f, 0.f, (float)bw, (float)bh, (float)px(11), 1.f, edge);
     } else {
-        /* Live recording bar status: dot + single-line time · fmt · file size */
-        float cy = (float)all.bottom * 0.5f;
-        bool lit = R.state == ST_SAVING || !R.started_set || ((GetTickCount64() / 500) & 1) == 0;
-        uint32_t dot_col = R.state == ST_SAVING ? ui_pal[P_NOTE]
-                           : R.paused           ? ui_pal[P_WARN]
-                           : lit                ? 0xFF453Au
-                                                : 0x6E2628u;
-        d_disc(&s, (float)(pad + px(11)), cy, (float)px(4), dot_col, 255);
+        /* Dark capsule pill (#1C1C1E surface, 1px #3F3F46 border, full-pill ends) */
+        uint32_t bg = 0x1C1C1Eu;
+        uint32_t edge = 0x3F3F46u;
+        d_fill(&s, all, bg);
 
-        int text_x = pad + px(22);
-        int text_r = pad + px(6) + px(180);
-        if (R.state == ST_SAVING || R.paused) {
-            WCHAR tm[48];
-            rec_time_str(tm, COUNTOF(tm), true);
-            RECT tr = {text_x, 0, text_r, all.bottom};
-            draw_label_in(R.bar_img.dc, R.font_ui, tr, tm, ui_pal[R.state == ST_SAVING ? P_NOTE : P_WARN], DT_LEFT);
-        } else {
-            WCHAR tm[32], sz[24], sub[48];
-            rec_time_str(tm, COUNTOF(tm), false);
-            RECT tr = {text_x, 0, text_r, all.bottom};
-            draw_label_in(R.bar_img.dc, R.font_ui, tr, tm, ui_pal[P_ICON], DT_LEFT);
-            HGDIOBJ old = SelectObject(R.bar_img.dc, R.font_ui);
-            SIZE tsz = {0, 0};
-            GetTextExtentPoint32W(R.bar_img.dc, tm, lstrlenW(tm), &tsz);
-            SelectObject(R.bar_img.dc, old);
-            format_bytes_short(R.file_bytes, sz);
-            wsprintfW(sub, L" \x00B7 %s \x00B7 %s", R.format == REC_FMT_GIF ? L"GIF" : L"MP4", sz);
-            RECT subr = {text_x + tsz.cx, 0, text_r, all.bottom};
-            if (subr.left < subr.right)
-                draw_label_in(R.bar_img.dc, R.font_ui, subr, sub, ui_pal[P_NOTE], DT_LEFT);
+        for (int i = 0; i < R.nsep; i++) {
+            RECT sep = {R.seps[i], px(11), R.seps[i] + 1, bh - px(11)};
+            d_fill(&s, sep, 0x3F3F46u);
         }
 
+        float cy = (float)bh * 0.5f;
+        float dot_x = (float)px(19);
+        bool lit = R.state == ST_SAVING || !R.started_set || ((GetTickCount64() / 500) & 1) == 0;
+        if (R.state == ST_SAVING) {
+            d_disc(&s, dot_x, cy, (float)px(4), 0x94A3B8u, 255);
+        } else if (R.paused) {
+            d_disc(&s, dot_x, cy, (float)px(7.5f), 0xF59E0Bu, 72);
+            d_disc(&s, dot_x, cy, (float)px(4), 0xF59E0Bu, 255);
+        } else {
+            d_disc(&s, dot_x, cy, (float)px(7.5f), 0xEF4444u, lit ? 82 : 34);
+            d_disc(&s, dot_x, cy, (float)px(5.5f), 0xEF4444u, lit ? 110 : 54);
+            d_disc(&s, dot_x, cy, (float)px(4), lit ? 0xEF4444u : 0xDC2626u, 255);
+        }
+
+        int tx = px(12) + px(18);
+        RECT tr = {tx, 0, tx + R.live_text_w, bh};
+        if (R.state == ST_SAVING) {
+            draw_label_in(R.bar_img.dc, R.font_mono, tr, L"REC", 0x94A3B8u, DT_LEFT);
+        } else {
+            WCHAR tm[32];
+            rec_time_str(tm, COUNTOF(tm), true);
+            draw_label_in(R.bar_img.dc, R.font_mono, tr, tm, R.paused ? 0xF59E0Bu : 0xF8FAFCu, DT_LEFT);
+        }
+
+        if (R.nsep >= 2) {
+            RECT mr = {R.seps[0] + px(5), 0, R.seps[1] - px(4), bh};
+            if (R.state == ST_SAVING) {
+                draw_label_in(R.bar_img.dc, R.font_mono_sub, mr, T(REC_SAVING), 0xCBD5E1u, DT_CENTER);
+            } else if (R.paused) {
+                draw_label_in(R.bar_img.dc, R.font_mono_sub, mr, T(REC_PAUSED), 0xF59E0Bu, DT_CENTER);
+            } else {
+                WCHAR sz[24], meta[64];
+                format_bytes_short(R.file_bytes, sz);
+                wsprintfW(meta, L"%s \x00B7 %dfps \x00B7 %s",
+                          R.format == REC_FMT_GIF ? L"GIF" : L"MP4", active_fps(), sz);
+                draw_label_in(R.bar_img.dc, R.font_mono_sub, mr, meta, 0xCBD5E1u, DT_CENTER);
+            }
+        }
+
+        float isz = (float)px(15);
         for (int i = 0; i < R.nbtn; i++) {
             int id = R.btns[i].id;
             RECT b = R.btns[i].rc;
+            float btn_rad = (float)(b.bottom - b.top) * 0.5f;
             bool disabled = (id == RB_L_STOP && R.state == ST_SAVING);
             bool active = (id == RB_L_CURSOR && R.opt_cursor) ||
                           (id == RB_L_MUTE && !R.opt_mute) ||
                           (id == RB_L_PAUSE && R.paused);
-            if (active)
-                d_fill(&s, rect_inflate(b, -px(2)), ui_pal[P_ON]);
-            else if (!disabled && R.hover == id)
-                d_fill(&s, rect_inflate(b, -px(2)), ui_pal[R.down == id ? P_DOWN : P_HOVER]);
+            bool hov = !disabled && R.hover == id;
+            bool dn = hov && R.down == id;
+
+            uint32_t bfill, fg;
+            if (id == RB_L_STOP) {
+                bfill = disabled ? 0x3F3F46u : dn ? 0xB91C1Cu : hov ? 0xDC2626u : 0xEF4444u;
+                fg = disabled ? 0x71717Au : 0xFFFFFFu;
+            } else if (id == RB_L_PAUSE && R.paused) {
+                bfill = dn ? 0xB45309u : hov ? 0xD97706u : 0xF59E0Bu;
+                fg = 0x1C1C1Eu;
+            } else if (id == RB_L_DISCARD) {
+                bfill = dn ? 0x1E293Bu : hov ? 0x475569u : 0x334155u;
+                fg = hov ? 0xFCA5A5u : 0xCBD5E1u;
+            } else {
+                bfill = dn ? 0x1E293Bu : hov ? 0x475569u : active ? 0x334155u : 0x27272Au;
+                fg = disabled ? 0x71717Au
+                   : (id == RB_L_MUTE && active) ? 0x86EFACu
+                   : (id == RB_L_CURSOR && active) ? 0x60A5FAu
+                   : active ? 0xF8FAFCu
+                            : 0x94A3B8u;
+            }
+            rec_round_fill(&R.bar_img, (float)b.left, (float)b.top, (float)b.right, (float)b.bottom, btn_rad, bfill, 255);
+
             int ic = IC_STOP;
             if (id == RB_L_CURSOR) ic = IC_CURSOR;
             else if (id == RB_L_MUTE)
@@ -700,16 +1005,27 @@ static void rec_bar_paint(HWND h)
                                               : (R.opt_mute ? IC_MIC_OFF : IC_MIC);
             else if (id == RB_L_PAUSE) ic = R.paused ? IC_PLAY : IC_PAUSE;
             else if (id == RB_L_DISCARD) ic = IC_TRASH;
-            uint32_t fg;
-            if (id == RB_L_STOP)
-                fg = R.state == ST_SAVING ? ui_pal[P_ICON_OFF] : (ui_pal == kPalDark ? 0xFF6065u : 0xD93025u);
-            else
-                fg = ui_pal[disabled ? P_ICON_OFF : active ? P_ICON_ON : P_ICON];
+
             d_icon(&s, ic, (float)(b.left + b.right) * 0.5f - isz * 0.5f,
                    (float)(b.top + b.bottom) * 0.5f - isz * 0.5f, isz, fg);
         }
+        rec_panel_finish(&R.bar_img, 0.f, 0.f, (float)bw, (float)bh, (float)bh * 0.5f, 1.f, edge);
     }
-    BitBlt(win, 0, 0, all.right, all.bottom, R.bar_img.dc, 0, 0, SRCCOPY);
+}
+
+static void rec_bar_update(const POINT *pt_dst)
+{
+    if (!R.bar || !IsWindow(R.bar))
+        return;
+    rec_bar_paint_buf();
+    rec_ulw(R.bar, &R.bar_img, pt_dst, 255);
+}
+
+static void rec_bar_paint(HWND h)
+{
+    PAINTSTRUCT ps;
+    BeginPaint(h, &ps);
+    rec_bar_update(NULL);
     EndPaint(h, &ps);
 }
 
@@ -778,8 +1094,8 @@ static void rec_begin_worker(void)
     frame_set_live_style(true);
     rec_bar_layout();
     rec_bar_place(R.bar_img.w, R.bar_img.h, true);
+    rec_bar_update(NULL);
     ShowWindow(R.bar, SW_SHOWNOACTIVATE);
-    InvalidateRect(R.bar, NULL, FALSE);
     rec_hotkeys_live(true);
     SetTimer(R.bar, TMR_TICK, 200, NULL);
 
@@ -805,18 +1121,18 @@ static void rec_start_countdown_or_run(void)
     R.cd_val = R.countdown;
     ShowWindow(R.bar, SW_HIDE);
     frame_set_live_style(true);
-    int sz = px(92);
+    int sz = px(96);
     int cx = R.rc.left + (R.rc.right - R.rc.left - sz) / 2;
     int cy = R.rc.top + (R.rc.bottom - R.rc.top - sz) / 2;
     R.cd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, REC_CD_CLASS, L"", WS_POPUP,
                            cx, cy, sz, sz, NULL, NULL, GetModuleHandleW(NULL), NULL);
     if (R.cd) {
         SetWindowDisplayAffinity(R.cd, 0x11);
-        SetLayeredWindowAttributes(R.cd, 0, 232, LWA_ALPHA);
-        int round = 2;
+        int round = 1;
         DwmSetWindowAttribute(R.cd, 33, &round, sizeof round);
+        POINT pt = {cx, cy};
+        cd_update(&pt);
         ShowWindow(R.cd, SW_SHOWNOACTIVATE);
-        UpdateWindow(R.cd);
     }
     SetTimer(R.bar, TMR_CD, 1000, NULL);
 }
@@ -846,7 +1162,7 @@ static void rec_stop_click(void)
     if (R.stop_ev)
         SetEvent(R.stop_ev);
     if (R.bar)
-        InvalidateRect(R.bar, NULL, FALSE);
+        rec_bar_update(NULL);
 }
 
 static void rec_discard_click(void)
@@ -876,7 +1192,7 @@ static void rec_pause_toggle(void)
     if (R.frame)
         InvalidateRect(R.frame, NULL, FALSE);
     if (R.bar)
-        InvalidateRect(R.bar, NULL, FALSE);
+        rec_bar_update(NULL);
 }
 
 static void rec_handle_click(int id)
@@ -938,7 +1254,7 @@ static void rec_handle_click(int id)
             ScreenToClient(R.bar, &pt);
             R.hover = bar_hit(pt);
         }
-        InvalidateRect(R.bar, NULL, FALSE);
+        rec_bar_update(NULL);
         if (R.hover != RB_NONE)
             tip_show(bar_btn_tip(R.hover), bar_btn_rc(R.hover));
         else
@@ -993,7 +1309,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (lp == 1 || --R.cd_val <= 0)
                 rec_begin_worker();
             else if (R.cd)
-                InvalidateRect(R.cd, NULL, FALSE);
+                cd_update(NULL);
         } else if (wp == TMR_TICK) {
             double now = now_ms();
             if (R.state == ST_RECORDING && now - R.size_at >= 1000.0) {
@@ -1002,7 +1318,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 if (GetFileAttributesExW(R.out_path, GetFileExInfoStandard, &fad))
                     R.file_bytes = ((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
             }
-            InvalidateRect(h, NULL, FALSE);
+            rec_bar_update(NULL);
         }
         return 0;
     case WM_HOTKEY:
@@ -1023,7 +1339,7 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         int at = bar_hit(p);
         if (at != R.hover) {
             R.hover = at;
-            InvalidateRect(h, NULL, FALSE);
+            rec_bar_update(NULL);
             if (at != RB_NONE)
                 tip_show(bar_btn_tip(at), bar_btn_rc(at));
             else
@@ -1038,20 +1354,20 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (R.hover != RB_NONE || R.down != RB_NONE) {
             R.hover = R.down = RB_NONE;
             tip_hide();
-            InvalidateRect(h, NULL, FALSE);
+            rec_bar_update(NULL);
         }
         return 0;
     case WM_LBUTTONDOWN: {
         POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         R.down = bar_hit(p);
-        InvalidateRect(h, NULL, FALSE);
+        rec_bar_update(NULL);
         return 0;
     }
     case WM_LBUTTONUP: {
         POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         int at = bar_hit(p), was = R.down;
         R.down = RB_NONE;
-        InvalidateRect(h, NULL, FALSE);
+        rec_bar_update(NULL);
         if (at != RB_NONE && at == was)
             rec_handle_click(at);
         return 0;
@@ -1070,9 +1386,12 @@ static LRESULT CALLBACK bar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 int x = CLAMPI(wr.left, R.work_rc.left + px(4),
                                MAXI(R.work_rc.left + px(4), R.work_rc.right - R.bar_img.w - px(4)));
                 SetWindowPos(h, HWND_TOPMOST, x, wr.top, R.bar_img.w, R.bar_img.h, SWP_NOACTIVATE | SWP_NOZORDER);
+                POINT pt = {x, wr.top};
+                rec_bar_update(&pt);
+                return 0;
             }
         }
-        InvalidateRect(h, NULL, FALSE);
+        rec_bar_update(NULL);
         return 0;
     case REC_WM_DONE:
         if (R.discard) {
@@ -1162,7 +1481,7 @@ int rec_main(int argc, WCHAR **argv)
     if (R.s < 1.f)
         R.s = 1.f;
     R.state = ST_READY;
-    R.frame_t = MAXI(5, px(6));
+    R.frame_t = MAXI(2, px(3));
 
     HINSTANCE inst = GetModuleHandleW(NULL);
     WNDCLASSW wc = {0};
@@ -1180,10 +1499,14 @@ int rec_main(int argc, WCHAR **argv)
     wc.lpszClassName = REC_TIP_CLASS;
     RegisterClassW(&wc);
 
-    R.font_ui = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    R.font_ui = CreateFontW(-px(12), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, T(FONT));
-    R.font_cd = CreateFontW(-px(46), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, T(FONT));
+    R.font_mono = CreateFontW(-px(12), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    R.font_mono_sub = CreateFontW(-px(11), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    R.font_cd = CreateFontW(-px(44), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
 
     R.stop_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
     R.pause_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -1192,17 +1515,19 @@ int rec_main(int argc, WCHAR **argv)
 
     R.frame = win_make_frame(REC_FRAME_CLASS, R.rc, R.frame_t, WS_EX_LAYERED);
     rec_bar_layout();
-    R.bar = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, REC_CLASS, L"CapGo recording",
-                            WS_POPUP, 0, 0, R.bar_img.w, R.bar_img.h, NULL, NULL, inst, NULL);
+    R.bar = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                            REC_CLASS, L"CapGo recording", WS_POPUP, 0, 0, R.bar_img.w, R.bar_img.h,
+                            NULL, NULL, inst, NULL);
     if (!R.bar || !R.bar_img.px) {
         if (R.frame) DestroyWindow(R.frame);
         CloseHandle(R.stop_ev);
         CloseHandle(R.pause_ev);
         return EXIT_FAIL;
     }
-    int round = 1; /* DWMWCP_DONOTROUND: square corners matching screenshot toolbar */
+    int round = 1; /* DWMWCP_DONOTROUND: SDF rounded corners handle transparency */
     DwmSetWindowAttribute(R.bar, 33, &round, sizeof round);
     rec_bar_place(R.bar_img.w, R.bar_img.h, true);
+    rec_bar_update(NULL);
     rec_hotkeys_ready(true);
 
     if (R.frame) {
@@ -1210,7 +1535,6 @@ int rec_main(int argc, WCHAR **argv)
         UpdateWindow(R.frame);
     }
     ShowWindow(R.bar, SW_SHOWNOACTIVATE);
-    UpdateWindow(R.bar);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
@@ -1220,7 +1544,10 @@ int rec_main(int argc, WCHAR **argv)
     int code = (int)msg.wParam;
     img_destroy(&R.bar_img);
     img_destroy(&R.frame_img);
+    img_destroy(&R.cd_img);
     if (R.font_ui) DeleteObject(R.font_ui);
+    if (R.font_mono) DeleteObject(R.font_mono);
+    if (R.font_mono_sub) DeleteObject(R.font_mono_sub);
     if (R.font_cd) DeleteObject(R.font_cd);
     CloseHandle(R.stop_ev);
     CloseHandle(R.pause_ev);

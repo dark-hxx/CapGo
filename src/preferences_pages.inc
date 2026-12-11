@@ -221,7 +221,7 @@ static int row(Flow *f)
 {
     if (f->card && f->rows++) {
         if (deck[f->which].lines < DECK_LINES)
-            deck[f->which].line[deck[f->which].lines++] = (RECT){f->x, f->y, f->left + f->width, f->y + 1};
+            deck[f->which].line[deck[f->which].lines++] = (RECT){f->x, f->y, f->x + f->w, f->y + 1};
         f->y += 1;
     }
     return f->y;
@@ -272,16 +272,24 @@ static void line_switch(Flow *f, int id, const WCHAR *label, int hint)
     }
     f->y += h;
 }
-static void line_switch_icon(Flow *f, int id, int icon, const WCHAR *label)
+static void line_chip_icon(Flow *f, int id, int icon, const WCHAR *label)
 {
     HWND p = f->page;
-    int y = row(f), side = dip(p, 28), gap = dip(p, 10), avail = MAXI(1, f->w - dip(p, 52));
+    WCHAR done_txt[48], todo_txt[48];
+    skill_chip_labels(done_txt, COUNTOF(done_txt), todo_txt, COUNTOF(todo_txt));
+    HFONT cf = style.small_sel ? style.small_sel : style.body;
+    int dw = text_width(f, done_txt, cf) + dip(p, 14) + dip(p, 18);
+    int tw = text_width(f, todo_txt, cf) + dip(p, 18);
+    int chip_reserve = MINI(MAXI(dip(p, 64), MAXI(dw, tw)), f->w / 2) + dip(p, 12);
+    int y = row(f), side = dip(p, 28), gap = dip(p, 10), avail = MAXI(1, f->w - chip_reserve);
     int width = MAXI(1, avail - side - gap);
-    int h = MAXI(dip(p, 40), measured(f, label, width, style.body) + dip(p, 16));
+    int h = MAXI(dip(p, 42), measured(f, label, width, style.body) + dip(p, 16));
     HWND c = widget(f, id, ROW_CHECK, label, f->x, y, f->w + dip(p, 3), h);
-    look(c, LOOK_PLAIN);
-    if (c)
+    look(c, LOOK_CHIP);
+    if (c) {
         SetPropW(c, kRowIcon, (HANDLE)(INT_PTR)(icon + 1));
+        SetPropW(c, kTextWidth, (HANDLE)(INT_PTR)(side + gap + width));
+    }
     f->y += h;
 }
 /* Labels and controls use one grid. Long translations wrap without pushing the
@@ -968,7 +976,7 @@ static int compose_page(int which, int width, bool create)
         head_help(f, T(AG_SKILL_HEAD), S_AG_SKILL_HINT);
         card_open(f);
         for (int i = 0; i < 6; i++)
-            line_switch_icon(f, PREF_AG_SKILL_BASE + i, ag_icons[i], ag_labels[i]);
+            line_chip_icon(f, PREF_AG_SKILL_BASE + i, ag_icons[i], ag_labels[i]);
         {
             const int ids[] = {PREF_AGENT_COPY_NPX, PREF_AGENT_INSTALL_ALL};
             const WCHAR *lbls[] = {T(AG_COPY_NPX), T(AG_INSTALL_ALL)};
@@ -1084,34 +1092,29 @@ static void paint_deck(HWND page, HDC dc)
         bits[i] = fill;
     Pix saved = style.pix;
     style.pix = (Pix){bits, w, h, clip.left, clip.top};
-    float radius = (float)dip(page, 10), well = (float)dip(page, 7);
+    float radius = (float)dip(page, 11), well = (float)dip(page, 7);
     RECT r;
     for (int k = 0; k < deck[which].cards; k++) {
         RECT c = deck[which].card[k];
         if (!IntersectRect(&r, &c, &clip))
             continue;
-        if (style.dark)
-            px_round((float)c.left, (float)c.top, (float)c.right, (float)c.bottom, radius, style.card);
-        else {
-            px_round((float)c.left, (float)c.top, (float)c.right, (float)c.bottom, radius,
-                     style.high ? style.ink : tone(style.line, style.ink, 10));
-            px_round(c.left + 1.f, c.top + 1.f, c.right - 1.f, c.bottom - 1.f, radius - 1.f, style.card);
-        }
+        px_round((float)c.left, (float)c.top, (float)c.right, (float)c.bottom, radius,
+                 style.high ? style.ink : style.line);
+        px_round(c.left + 1.f, c.top + 1.f, c.right - 1.f, c.bottom - 1.f, radius - 1.f, style.card);
     }
     for (int k = 0; k < deck[which].lines; k++) {
         RECT l = deck[which].line[k];
         if (IntersectRect(&r, &l, &clip))
-            px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, 0.f, style.line);
+            px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, 0.f, style.hairline);
     }
     for (int k = 0; k < deck[which].wells; k++) {
         RECT l = deck[which].well[k].r;
         HWND eh = GetDlgItem(page, deck[which].well[k].id);
         if (!IntersectRect(&r, &l, &clip) || !eh || !IsWindowVisible(eh))
             continue;
-        if (style.high)
-            px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, well, style.ink);
-        px_round(l.left + (style.high ? 1.f : 0.f), l.top + (style.high ? 1.f : 0.f), l.right - (style.high ? 1.f : 0.f),
-                 l.bottom - (style.high ? 1.f : 0.f), well, style.field);
+        px_round((float)l.left, (float)l.top, (float)l.right, (float)l.bottom, well,
+                 style.high ? style.ink : style.line);
+        px_round(l.left + 1.f, l.top + 1.f, l.right - 1.f, l.bottom - 1.f, well - 1.f, style.field);
     }
     RECT icon = deck[which].icon;
     if (!IsRectEmpty(&icon) && IntersectRect(&r, &icon, &clip)) {

@@ -46,7 +46,7 @@ static void check_toolbar_hits(void)
     float saved_scale;
     memcpy(saved_visual, O + OV_VIS, sizeof saved_visual);
     memcpy(&saved_scale, O + OV_S, sizeof saved_scale);
-    RECT bar = {0, 0, 1600, 100};
+    RECT bar = {0, 0, 2000, 100};
     memcpy(visual + VIS_TB, &bar, sizeof bar);
     memcpy(O + OV_VIS, visual, sizeof visual);
     for (int dpi = 0; dpi < 3; dpi++) {

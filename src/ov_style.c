@@ -2,6 +2,7 @@
  * overlay's annotations; screen sampling reads the frozen shot, never the UI. */
 #include "ov_style.h"
 #include "ov_more.h"
+#include "ui_chrome.h"
 #include "privacy.h"
 #include "shot.h"
 #include "lang.h"
@@ -16,6 +17,7 @@ extern bool anno_copy(OvAnno *dst, const OvAnno *src);
 extern bool op_push(int kind, int index, OvAnno *old);
 extern void pick_clear(void);
 extern int prop_tool(void);
+extern int prop_color_idx(void);
 extern int anno_at(POINT p);
 extern int tb_hit(POINT p);
 extern void pick_set(int index);
@@ -483,7 +485,7 @@ bool ov_style_active(int id)
         bool highlight = a ? a->tool == T_HIGHLIGHT : O[OV_HIGHLIGHT] != 0;
         return highlight == (id == B_HIGHLIGHT_MODE);
     }
-    if (id == B_CUSTOM) return current_color() == kColors[8];
+    if (id == B_CUSTOM) return prop_color_idx() == 8;
     if (id >= B_FILL && id <= B_FILL + SHAPE_GRADIENT) return fill_style() == id - B_FILL;
     return id == B_SAMPLE && O[OV_STYLE_PICK];
 }
@@ -545,20 +547,15 @@ bool ov_style_button(const Surf *s, int id, const RECT *button, const RECT *band
         const SizeSpec *sp = &kSizeSpec[cat];
         float t = sp->max > sp->min ? (float)(sz - sp->min) / (float)(sp->max - sp->min) : 0.5f;
         t = t < 0.f ? 0.f : t > 1.f ? 1.f : t;
-        float r = (1.8f + t * 5.2f) * sc;
-        bool fixed_color = tool == T_MOSAIC ||
-            ((tool == T_LINE || tool == T_ARROW) && (fill_style() & STROKE_GRADIENT)) ||
-            ((tool == T_RECT || tool == T_ELLIPSE) && fill_style() == SHAPE_GRADIENT);
-        uint32_t dc = fixed_color ? ui_pal[P_ICON] : current_color();
-        if (dc == ui_pal[P_HIDE])
-            dc = ui_pal[P_SHOWN];
-        d_disc(s, (float)button->left + 12.f * sc, (button->top + button->bottom) * 0.5f, r, dc, 255);
-        int text_x = button->left + (int)lroundf(20.f * sc);
-        int pad = (int)lroundf(2.f * sc);
+        float r = (1.8f + t * 4.2f) * sc;
+        ui_size_dot_draw(s, (float)button->left + 11.5f * sc, (button->top + button->bottom) * 0.5f, r,
+                         ui_pal[P_ICON_ON], ui_pal[P_ON], 2.5f * sc, true);
+        int text_x = button->left + (int)lroundf(22.f * sc);
+        int pad = (int)lroundf(3.f * sc);
         RECT tr = {text_x, button->top, button->right - pad, button->bottom};
         WCHAR txt[16];
-        wsprintfW(txt, tool == T_LENS ? L"\x00D7%d" : L"%d", sz);
-        draw_text_in(band, &tr, txt, ui_pal[P_ICON]);
+        wsprintfW(txt, tool == T_LENS ? L"\x00D7%d" : L"%dpx", sz);
+        draw_text_in(band, &tr, txt, ui_pal[P_NOTE]);
         GdiFlush();
         return true;
     }
@@ -606,15 +603,22 @@ bool ov_style_button(const Surf *s, int id, const RECT *button, const RECT *band
     RECT r = *button;
     int pad = id == B_CUSTOM ? MAXI(3, (r.right - r.left) / 5) : MAXI(3, (r.right - r.left) / 4);
     r = rect_inflate(r, -pad);
+    float sc = ov_scale();
     uint32_t color = ui_pal[ov_style_active(id) ? P_ICON_ON : P_ICON];
     if (id == B_CUSTOM) {
-        d_fill(s, r, kColors[8]);
-        d_frame(s, r, 1, ui_pal[P_SWATCH]);
-        float x = (r.left + r.right) * .5f, y = (r.top + r.bottom) * .5f;
+        int bw = button->right - button->left, bh = button->bottom - button->top;
+        int want = (int)lroundf(15.f * sc);
+        int lim = MINI(bw, bh) - 2;
+        int side = MINI(lim, MAXI(5, want));
+        int sx = button->left + (bw - side) / 2, sy = button->top + (bh - side) / 2;
+        RECT sr = {sx, sy, sx + side, sy + side};
+        ui_swatch_draw(s, sr, 4.f * sc, kColors[8], ui_pal[P_SWATCH],
+                       ui_pal[P_BG], ui_pal[P_RING], ov_style_active(B_CUSTOM), sc);
+        float x = (sr.left + sr.right) * .5f, y = (sr.top + sr.bottom) * .5f;
         uint32_t ink = ((kColors[8] >> 16 & 255) * 3 + (kColors[8] >> 8 & 255) * 6 + (kColors[8] & 255)) > 1275 ? 0 : 0xFFFFFF;
-        float arm = (r.right - r.left) * .25f;
-        d_line(s, x - arm, y, x + arm, y, 1.5f, ink, 255);
-        d_line(s, x, y - arm, x, y + arm, 1.5f, ink, 255);
+        float arm = (sr.right - sr.left) * .25f;
+        d_line(s, x - arm, y, x + arm, y, 1.5f * sc, ink, 255);
+        d_line(s, x, y - arm, x, y + arm, 1.5f * sc, ink, 255);
         return true;
     }
     if (id == B_SAMPLE) {
@@ -636,9 +640,9 @@ bool ov_style_button(const Surf *s, int id, const RECT *button, const RECT *band
                       (r.right - r.left)*.5f - 1, (r.bottom - r.top)*.5f - 1, 2, color, 255);
         }
     } else if (id == B_FILL + SHAPE_SOLID) {
-        d_fill(s, r, color);
+        ui_round_fill(s, r, 2.5f * sc, color, 255);
     } else {
-        d_frame(s, r, 2, color);
+        ui_round_border(s, r, 2.5f * sc, 2.f * sc, color, 255);
     }
     return true;
 }
@@ -1282,8 +1286,8 @@ void ov_preview_draw(const Surf *s)
     }
 
     float rad = (g.badge.bottom - g.badge.top) * .45f;
-    pm_round_box(s, g.badge, rad, 0.f, 0x1C1C1E, 220);
-    pm_round_box(s, g.badge, rad, 1.f, 0xFFFFFF, 65);
+    pm_round_box(s, g.badge, rad, 0.f, 0x0F172A, 235);
+    pm_round_box(s, g.badge, rad, 1.f, 0x334155, 255);
     int digits = g.sz >= 100 ? 3 : g.sz >= 10 ? 2 : 1;
     int tx = g.badge.left + 4 * g.ps, ty = g.badge.top + 2 * g.ps;
     if (digits == 3) {

@@ -301,12 +301,10 @@ static void draw_key_field(HWND h, HDC dc)
     COLORREF bg = ground(h), face = bg == style.card ? style.field : style.card;
     SetDCBrushColor(dc, bg);
     FillRect(dc, &r, GetStockObject(DC_BRUSH));
-    float rad = (float)dip(h, 7), ring = focus || f->rec ? MAXI(2.f, dip(h, 2)) : style.high ? 1.f : 0.f;
-    if (ring > 0.f) {
-        px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad, focus || f->rec ? style.accent : style.ink);
-        px_round(ring, ring, r.right - ring, r.bottom - ring, rad - ring, face);
-    } else
-        px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad, face);
+    float rad = (float)dip(h, 6), ring = focus || f->rec ? MAXI(2.f, dip(h, 2)) : 1.f;
+    px_round(0.f, 0.f, (float)r.right, (float)r.bottom, rad,
+             focus || f->rec ? style.accent : style.high ? style.ink : style.line);
+    px_round(ring, ring, r.right - ring, r.bottom - ring, rad - ring, face);
     ink_wave(h, dc, r, face);
     WCHAR t[64];
     COLORREF tc = style.ink;
@@ -331,7 +329,7 @@ static void draw_key_field(HWND h, HDC dc)
     int hk = GetDlgCtrlID(h) - IDC_HK_FIELD1 + 1;
     if (!f->rec && hk > 0 && hk < HK_COUNT && f->vk && S.state[hk] == 0) {
         lstrcatW(t, L"  !");
-        tc = style.high ? style.ink : style.dark ? RGB(255, 105, 97) : RGB(215, 0, 21);
+        tc = style.high ? style.ink : style.danger;
     }
     HGDIOBJ of = SelectObject(dc, f->font ? (HGDIOBJ)f->font : GetStockObject(DEFAULT_GUI_FONT));
     SetBkMode(dc, TRANSPARENT);
@@ -2817,7 +2815,7 @@ static void draw_tool_row(HWND h, HDC dc, RECT row, int row_idx, int count, bool
     bool fold_on = S.cfg.toolbar.fold;
     RECT tr = toollist_track_rect(h, row);
     float tr_r = (float)dip(h, 7);
-    COLORREF tr_bg = style.high ? style.paper : style.dark ? RGB(32, 32, 35) : RGB(240, 240, 244);
+    COLORREF tr_bg = style.high ? style.paper : style.dark ? tone(style.paper, style.card, 120) : style.field;
     px_round((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, tr_r, tr_bg);
     if (style.high)
         px_shape((float)tr.left, (float)tr.top, (float)tr.right, (float)tr.bottom, tr_r, 1.f, style.ink);
@@ -2841,15 +2839,15 @@ static void draw_tool_row(HWND h, HDC dc, RECT row, int row_idx, int count, bool
         if (is_act) {
             COLORREF s_bg, s_bd;
             if (s == 0) {
-                s_bg = style.high ? style.selected : tone(style.card, style.accent, style.dark ? 52 : 24);
-                s_bd = style.high ? style.ink : tone(style.card, style.accent, style.dark ? 95 : 65);
-                fg = style.high ? style.on_accent : style.sel_accent;
+                s_bg = style.high ? style.selected : style.chip_done_bg;
+                s_bd = style.high ? style.ink : tone(style.chip_done_bg, style.chip_done_fg, style.dark ? 95 : 55);
+                fg = style.high ? style.on_accent : style.chip_done_fg;
             } else if (fold_on && s == 1) {
-                s_bg = style.dark ? RGB(66, 66, 70) : style.card;
-                s_bd = style.dark ? RGB(84, 84, 88) : tone(style.line, style.ink, 14);
+                s_bg = style.dark ? style.field : style.card;
+                s_bd = style.dark ? style.line : tone(style.line, style.ink, 14);
                 fg = style.ink;
             } else {
-                s_bg = style.dark ? RGB(54, 54, 58) : style.card;
+                s_bg = style.dark ? tone(style.card, style.field, 160) : style.card;
                 s_bd = style.line;
                 fg = style.muted;
             }
@@ -2944,7 +2942,7 @@ static void draw_tool_list(HWND h, HDC dc)
         bool skip_div = (!st->dragging && (st->hover_row == i || st->hover_row == i - 1)) ||
                         (st->dragging && (st->drag_dst == i || st->drag_dst == i - 1));
         if (i > 0 && !skip_div) {
-            SetDCBrushColor(dc, style.line);
+            SetDCBrushColor(dc, style.hairline);
             FillRect(dc, &(RECT){dip(h, 4), row.top, rc.right - dip(h, 4), row.top + 1}, GetStockObject(DC_BRUSH));
         }
         if (st->dragging && i == st->drag_dst) {
@@ -3564,10 +3562,11 @@ static void draw_tool_tabs(HWND h, HDC dc)
         return;
 
     float rad = (float)dip(h, 8);
-    COLORREF track = style.high ? style.paper : style.dark ? RGB(34, 34, 37) : RGB(236, 236, 240);
+    COLORREF track = style.high ? style.paper : style.dark ? style.card : RGB(236, 236, 240);
     px_round((float)rc.left, (float)rc.top, (float)rc.right, (float)rc.bottom, rad, track);
-    if (style.high)
-        px_shape((float)rc.left, (float)rc.top, (float)rc.right, (float)rc.bottom, rad, 1.f, style.ink);
+    if (style.high || style.dark)
+        px_shape((float)rc.left, (float)rc.top, (float)rc.right, (float)rc.bottom, rad, 1.f,
+                 style.high ? style.ink : style.line);
 
     int pad = dip(h, 3);
     int half = ((rc.right - rc.left) - 2 * pad) / 2;
@@ -4373,12 +4372,12 @@ static void draw_tr_list(HWND h, HDC dc)
         bool is_draft = it->id < 0;
         bool skip_div = sel || hot || (i > 0 && (i - 1 == S.tr_list_sel || i - 1 == S.tr_list_hover));
         if (i > 0 && !skip_div) {
-            SetDCBrushColor(dc, style.line);
+            SetDCBrushColor(dc, style.hairline);
             FillRect(dc, &(RECT){dip(h, 6), row.top, rc.right - dip(h, 6), row.top + 1}, GetStockObject(DC_BRUSH));
         }
         COLORREF row_bg = style.card;
         if (sel) {
-            row_bg = style.high ? style.selected : tone(style.card, style.accent, style.dark ? 42 : 20);
+            row_bg = style.high ? style.selected : style.dark ? tone(style.card, style.accent, 46) : style.selected;
             px_round((float)row.left, (float)(row.top + dip(h, 2)), (float)row.right, (float)(row.bottom - dip(h, 2)),
                      (float)dip(h, 7), row_bg);
             float iw = (float)MAXI(3, dip(h, 3));
@@ -4417,19 +4416,21 @@ static void draw_tr_list(HWND h, HDC dc)
             int bw = bsz.cx + dip(h, 14), bh = dip(h, 22);
             RECT br = {row.right - dip(h, 10) - bw, row.top + (row.bottom - row.top - bh) / 2,
                        row.right - dip(h, 10), row.top + (row.bottom - row.top + bh) / 2};
-            COLORREF bbg = is_def ? (style.high ? style.ink : tone(row_bg, style.accent, style.dark ? 55 : 24))
-                                  : tone(row_bg, style.ink, style.dark ? 28 : 12);
+            COLORREF bbg = is_def ? style.chip_done_bg : tone(row_bg, style.ink, style.dark ? 28 : 12);
             px_round((float)br.left, (float)br.top, (float)br.right, (float)br.bottom, (float)dip(h, 6), bbg);
-            SetTextColor(dc, is_def ? (style.high ? style.paper : style.sel_accent) : style.muted);
+            if (is_def && style.high)
+                px_shape((float)br.left, (float)br.top, (float)br.right, (float)br.bottom, (float)dip(h, 6), 1.f,
+                         style.ink);
+            SetTextColor(dc, is_def ? style.chip_done_fg : style.muted);
             DrawTextW(dc, btxt, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             text_right = br.left - dip(h, 10);
         } else if (i == S.tr_list_hover) {
             RECT dr = trlist_def_rect(h, row);
             bool bhot = S.tr_list_hover_part == 1;
-            COLORREF bbg = bhot ? tone(row_bg, style.accent, style.dark ? 48 : 22) : style.card;
-            px_round((float)dr.left, (float)dr.top, (float)dr.right, (float)dr.bottom, (float)dip(h, 6), bbg);
-            px_shape((float)dr.left, (float)dr.top, (float)dr.right, (float)dr.bottom, (float)dip(h, 6), 1.f,
-                     bhot ? style.sel_accent : style.line);
+            COLORREF bbg = bhot ? tone(style.field, style.accent, style.dark ? 40 : 18) : style.field;
+            px_round((float)dr.left, (float)dr.top, (float)dr.right, (float)dr.bottom, (float)dip(h, 6),
+                     style.high ? style.ink : bhot ? style.sel_accent : style.line);
+            px_round(dr.left + 1.f, dr.top + 1.f, dr.right - 1.f, dr.bottom - 1.f, (float)dip(h, 5), bbg);
             SelectObject(dc, style.small_sel ? style.small_sel : style.body);
             SetTextColor(dc, bhot ? style.sel_accent : style.ink);
             DrawTextW(dc, T(TR_DEFAULT), -1, &dr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -4631,6 +4632,53 @@ static int rail_width(HWND h, int width)
     return MINI(dip(h, 190), MAXI(dip(h, 84), width * 28 / 100));
 }
 
+static void pref_brand_title(WCHAR *out, int cap)
+{
+    WCHAR s[64];
+    lstrcpynW(s, T(M_SETTINGS), COUNTOF(s));
+    int n = lstrlenW(s);
+    while (n > 0 && (s[n - 1] == L'.' || s[n - 1] == L'\x2026' || s[n - 1] == L' '))
+        s[--n] = 0;
+    lstrcpynW(out, L"CapGo ", cap);
+    int len = lstrlenW(out);
+    if (len < cap - 1)
+        lstrcpynW(out + len, s, cap - len);
+}
+
+static void paint_rail(HWND h, HDC dc)
+{
+    RECT r;
+    GetClientRect(h, &r);
+    int nav = rail_width(h, r.right);
+    if (nav <= 0)
+        return;
+    FillRect(dc, &(RECT){0, 0, nav, r.bottom}, style.rail_brush);
+    if (nav > 1) {
+        SetDCBrushColor(dc, style.high ? style.ink : style.line);
+        FillRect(dc, &(RECT){nav - 1, 0, nav, r.bottom}, GetStockObject(DC_BRUSH));
+    }
+    if (r.bottom >= dip(h, 240) && nav > dip(h, 40)) {
+        int side = dip(h, 20);
+        int bx = nav >= dip(h, 106) ? dip(h, 18) : MAXI(dip(h, 8), (nav - side) / 2);
+        int by = dip(h, 16);
+        HICON app = (HICON)LoadImageW(S.inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, side, side, LR_DEFAULTCOLOR);
+        if (app) {
+            DrawIconEx(dc, bx, by, app, side, side, 0, NULL, DI_NORMAL);
+            DestroyIcon(app);
+        }
+        if (nav >= dip(h, 106)) {
+            WCHAR title[96];
+            pref_brand_title(title, COUNTOF(title));
+            RECT tr = {bx + side + dip(h, 8), by - dip(h, 2), nav - dip(h, 12), by + side + dip(h, 2)};
+            HGDIOBJ old = SelectObject(dc, style.brand ? style.brand : style.heading);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, style.high ? style.ink : style.slate);
+            DrawTextW(dc, title, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            SelectObject(dc, old);
+        }
+    }
+}
+
 static void layout_pages(void)
 {
     if (!S.viewport || S.active_page < 0)
@@ -4639,9 +4687,11 @@ static void layout_pages(void)
     GetClientRect(S.dlg, &r);
     int w = r.right, ht = r.bottom, nav = S.tr_modal ? 0 : rail_width(S.dlg, w);
     if (!S.tr_modal) {
-        int row = MINI(dip(S.dlg, 36), MAXI(1, (ht - dip(S.dlg, 20)) / PG_COUNT));
+        int brand_h = ht >= dip(S.dlg, 240) ? dip(S.dlg, 38) : 0;
+        int top = dip(S.dlg, 10) + brand_h;
+        int row = MINI(dip(S.dlg, 34), MAXI(1, (ht - top - dip(S.dlg, 10)) / PG_COUNT));
         for (int i = 0; i < PG_COUNT; i++)
-            SetWindowPos(S.nav[i], NULL, dip(S.dlg, 10), dip(S.dlg, 10) + i * row, nav - dip(S.dlg, 20), row,
+            SetWindowPos(S.nav[i], NULL, dip(S.dlg, 10), top + i * row, nav - dip(S.dlg, 20), row,
                          SWP_NOZORDER | SWP_NOACTIVATE);
     }
     int body = MAXI(1, w - nav);
@@ -4953,6 +5003,21 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         S.update_auto = false;
         return FALSE;
     }
+    case WM_PAINT:
+        if (!S.tr_modal) {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(h, &ps);
+            paint_rail(h, dc);
+            EndPaint(h, &ps);
+            return TRUE;
+        }
+        break;
+    case WM_PRINTCLIENT:
+        if (!S.tr_modal) {
+            paint_rail(h, (HDC)wp);
+            return TRUE;
+        }
+        break;
     case WM_DRAWITEM: {
         DRAWITEMSTRUCT *item = (DRAWITEMSTRUCT *)lp;
         if (item->CtlType == ODT_BUTTON && item->CtlID >= PREF_NAV && item->CtlID < PREF_NAV + PG_COUNT) {
@@ -5011,6 +5076,8 @@ static INT_PTR CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             DeleteObject(style.nav_sel);
         if (style.heading)
             DeleteObject(style.heading);
+        if (style.brand)
+            DeleteObject(style.brand);
         if (style.title)
             DeleteObject(style.title);
         if (style.small)

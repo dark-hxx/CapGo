@@ -23,11 +23,12 @@
 #define TIMER_SPIN 1
 #define TIMER_FADE 2
 #define CARD_W 400.f /* sizes in 96-DPI units */
-#define CARD_MAX_W 520.f
+#define CARD_MAX_W 560.f
 #define HEAD_H 52.f
-#define STATUS_H 30.f
-#define FOOT_H 56.f
-#define BODY_MIN 76.f
+#define SEG_H 44.f
+#define STATUS_H 28.f
+#define FOOT_H 58.f
+#define BODY_MIN 84.f
 #define BODY_MAX 300.f
 #define PAD 16.f
 
@@ -43,11 +44,33 @@ typedef struct {
     Img image;
 } CardJob;
 
-typedef struct { uint32_t bg, ink, muted, hair, fill, hover, accent, accent_hover, accent_down, pill, error; } Tone;
-static const Tone kLight = {0xFFFFFF, 0x1D1D1F, 0x86868B, 0xE5E5EA, 0xF2F2F7, 0xE3E3E8,
-                            0x007AFF, 0x1A88FF, 0x0062CC, 0xFFFFFF, 0xFF3B30};
-static const Tone kDark = {0x2C2C2E, 0xF5F5F7, 0x98989D, 0x3A3A3C, 0x3A3A3C, 0x48484A,
-                           0x0A84FF, 0x409CFF, 0x0070E0, 0x636366, 0xFF453A};
+typedef struct {
+    uint32_t bg, well, well_border, ink, muted, hair, fill, hover, down;
+    uint32_t accent, accent_hover, accent_down, on_accent, pill, error, ok;
+    uint32_t badge_bg, badge_fg, badge_border, sb;
+} Tone;
+
+static const Tone kLight = {
+    .bg = 0xFFFFFF, .well = 0xF8FAFC, .well_border = 0xE2E8F0,
+    .ink = 0x0F172A, .muted = 0x6E6E73, .hair = 0xE5E5EA,
+    .fill = 0xF2F2F7, .hover = 0xE5E7EB, .down = 0xD1D5DB,
+    .accent = 0x2563EB, .accent_hover = 0x1D4ED8, .accent_down = 0x1E40AF, .on_accent = 0xFFFFFF,
+    .pill = 0xFFFFFF, .error = 0xEF4444, .ok = 0x16A34A,
+    .badge_bg = 0xEFF6FF, .badge_fg = 0x2563EB, .badge_border = 0xBFDBFE,
+    .sb = 0xC7C7CC,
+};
+
+static const Tone kDark = {
+    .bg = 0x1E293B, .well = 0x0F172A, .well_border = 0x334155,
+    .ink = 0xF8FAFC, .muted = 0x94A3B8, .hair = 0x334155,
+    .fill = 0x0F172A, .hover = 0x334155, .down = 0x475569,
+    .accent = 0x3B82F6, .accent_hover = 0x60A5FA, .accent_down = 0x2563EB, .on_accent = 0xFFFFFF,
+    .pill = 0x334155, .error = 0xF87171, .ok = 0x22C55E,
+    .badge_bg = 0x1E3A5F, .badge_fg = 0x60A5FA, .badge_border = 0x2563EB,
+    .sb = 0x475569,
+};
+
+static Tone kHigh;
 
 static struct {
     HWND hub, card, layer, edit, owner;
@@ -55,14 +78,15 @@ static struct {
     RECT at; /* the selection on the screen */
     float s;
     const Tone *c;
-    HBRUSH bg;
+    HBRUSH well_brush;
     HFONT body, label, strong, small;
     int line_h;
     Img canvas;
     RECT hit[K_COUNT];
+    RECT seg_track, well_rc, status_rc;
     RECT sb_track, sb_thumb;
     int w, hover, down, spin, alpha, jobs, sb_drag_off, sb_wheel;
-    bool original, paused, busy, error, sb_on, sb_drag, high_contrast;
+    bool original, paused, busy, ok, error, sb_on, sb_drag, high_contrast;
     TrPicture *picture;
     Img image; /* the translated picture: none while translating, or when it could not be laid out */
     Str text;
@@ -73,18 +97,59 @@ static struct {
 
 static int cp(float v) { return (int)lroundf(v * C.s); }
 static COLORREF cref(uint32_t c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
+static uint32_t sys_rgb(int idx)
+{
+    COLORREF sc = GetSysColor(idx);
+    return ((uint32_t)GetRValue(sc) << 16) | ((uint32_t)GetGValue(sc) << 8) | GetBValue(sc);
+}
 static bool card_shown(void) { return C.card && IsWindowVisible(C.card); }
+
+static uint32_t mix_rgb(uint32_t bg, uint32_t fg, float t)
+{
+    if (t <= 0.f) return bg;
+    if (t >= 1.f) return fg;
+    int a = (int)(t * 255.f + 0.5f), ia = 255 - a;
+    uint32_t r = (((bg >> 16 & 255) * ia + (fg >> 16 & 255) * a + 127) / 255);
+    uint32_t g = (((bg >> 8 & 255) * ia + (fg >> 8 & 255) * a + 127) / 255);
+    uint32_t b = (((bg & 255) * ia + (fg & 255) * a + 127) / 255);
+    return (r << 16) | (g << 8) | b;
+}
+
+static void round_box(const Surf *s, RECT r, float radius, float border_w, uint32_t fill, uint32_t border)
+{
+    if (!s->px || r.right <= r.left || r.bottom <= r.top)
+        return;
+    GdiFlush();
+    float cx = (r.left + r.right) * 0.5f, cy = (r.top + r.bottom) * 0.5f;
+    float hw = (r.right - r.left) * 0.5f, hh = (r.bottom - r.top) * 0.5f;
+    float rad = fminf(radius, fminf(hw, hh));
+    int x0 = MAXI(s->clip.left, r.left - 1), y0 = MAXI(s->clip.top, r.top - 1);
+    int x1 = MINI(s->clip.right, r.right + 1), y1 = MINI(s->clip.bottom, r.bottom + 1);
+    for (int y = y0; y < y1; y++) {
+        float qy = fabsf(y + 0.5f - cy) - (hh - rad);
+        uint32_t *row = surf_at(s, 0, y);
+        for (int x = x0; x < x1; x++) {
+            float qx = fabsf(x + 0.5f - cx) - (hw - rad), d;
+            if (qx <= 0.f && qy <= 0.f) {
+                d = fmaxf(qx, qy) - rad;
+            } else {
+                float ax = fmaxf(qx, 0.f), ay = fmaxf(qy, 0.f);
+                d = sqrtf(ax * ax + ay * ay) - rad;
+            }
+            float cov_out = CLAMPI(0.5f - d, 0.f, 1.f);
+            if (cov_out <= 0.002f)
+                continue;
+            float cov_in = border_w > 0.f ? CLAMPI(0.5f - d - border_w, 0.f, 1.f) : cov_out;
+            uint32_t bg = row[x] & 0xFFFFFFu;
+            uint32_t target = border_w > 0.f ? mix_rgb(border, fill, cov_in / cov_out) : fill;
+            row[x] = 0xFF000000u | mix_rgb(bg, target, cov_out);
+        }
+    }
+}
 
 static void round_fill(const Surf *s, RECT r, float radius, uint32_t c)
 {
-    float rad = fminf(radius, (float)MINI(r.right - r.left, r.bottom - r.top) / 2.f);
-    int k = (int)rad;
-    d_fill(s, (RECT){r.left + k, r.top, r.right - k, r.bottom}, c);
-    d_fill(s, (RECT){r.left, r.top + k, r.right, r.bottom - k}, c);
-    d_disc(s, r.left + rad, r.top + rad, rad, c, 255);
-    d_disc(s, r.right - rad, r.top + rad, rad, c, 255);
-    d_disc(s, r.left + rad, r.bottom - rad, rad, c, 255);
-    d_disc(s, r.right - rad, r.bottom - rad, rad, c, 255);
+    round_box(s, r, radius, 0.f, c, c);
 }
 
 static void chevron(const Surf *s, float x, float y, float size, uint32_t c)
@@ -155,9 +220,10 @@ static void prefs_load(void)
     mem_free(s);
 }
 
-static void status_set(const WCHAR *text, bool error)
+static void status_set(const WCHAR *text, bool ok, bool error)
 {
     lstrcpynW(C.status, text ? text : L"", COUNTOF(C.status));
+    C.ok = ok;
     C.error = error;
     if (C.card)
         InvalidateRect(C.card, NULL, FALSE);
@@ -202,8 +268,7 @@ static void scroll_sync(void)
         return;
     }
     C.sb_on = true;
-    int pad = cp(PAD);
-    int left = C.w - pad - cp(9), right = C.w - pad + cp(1);
+    int left = C.well_rc.right - cp(10), right = C.well_rc.right - cp(3);
     C.sb_track = (RECT){left, wr.top, right, wr.bottom};
     int track_h = C.sb_track.bottom - C.sb_track.top;
     int th = CLAMPI((track_h * vis) / total, cp(24), track_h);
@@ -250,38 +315,82 @@ static void card_layout(int w, int h)
 {
     RECT *k = C.hit;
     int pad = cp(PAD), chip = cp(28), mid = cp(HEAD_H) / 2;
-    int close = cp(26), room = w - 2 * pad - close - cp(8) - cp(32);
-    int src = MINI(text_width(C.strong, tr_code_name(code_index(C.source))) + cp(36), room / 2);
-    int dst = MINI(text_width(C.strong, tr_code_name(code_index(C.target))) + cp(36), room / 2);
-    k[K_SOURCE] = (RECT){pad - cp(6), mid - chip / 2, pad - cp(6) + src, mid + chip / 2};
-    k[K_SWAP] = (RECT){k[K_SOURCE].right + cp(2), mid - chip / 2, k[K_SOURCE].right + cp(30), mid + chip / 2};
-    k[K_TARGET] = (RECT){k[K_SWAP].right + cp(2), mid - chip / 2, k[K_SWAP].right + cp(2) + dst, mid + chip / 2};
+    int close = cp(26);
     k[K_CLOSE] = (RECT){w - cp(12) - close, mid - close / 2, w - cp(12), mid + close / 2};
-    int sy = h - cp(FOOT_H) - cp(STATUS_H) / 2, sh = cp(22);
-    int service = MINI(text_width(C.small, C.service) + cp(26), (w - 2 * pad) / 2);
-    k[K_SERVICE] = (RECT){pad - cp(6), sy - sh / 2, pad - cp(6) + service, sy + sh / 2};
-    int fy = h - cp(FOOT_H) / 2, bh = cp(30);
-    int seg = MAXI(text_width(C.label, T(TR_ORIGINAL)), text_width(C.label, T(TR_RESULT))) + cp(24);
-    k[K_ORIGINAL] = (RECT){pad, fy - bh / 2, pad + seg, fy + bh / 2};
-    k[K_RESULT] = (RECT){pad + seg, fy - bh / 2, pad + 2 * seg, fy + bh / 2};
-    int primary = text_width(C.strong, T(TR_COPY_RESULT)) + cp(28);
-    k[K_COPY_TEXT] = (RECT){w - pad - primary, fy - bh / 2, w - pad, fy + bh / 2};
-    int x = k[K_COPY_TEXT].left - cp(8);
-    const int icons[] = {K_SAVE, K_PIN, K_COPY_IMAGE};
-    for (int i = 0; i < 3; i++, x -= cp(34))
-        k[icons[i]] = (RECT){x - bh, fy - bh / 2, x, fy + bh / 2};
+    int svc_sh = cp(24);
+    int svc_w = MINI(text_width(C.small, C.service) + cp(24), (w - 2 * pad) * 40 / 100);
+    svc_w = MAXI(cp(54), svc_w);
+    k[K_SERVICE] = (RECT){k[K_CLOSE].left - cp(6) - svc_w, mid - svc_sh / 2, k[K_CLOSE].left - cp(6), mid + svc_sh / 2};
+
+    int swap_w = cp(26), gap = cp(4);
+    int lang_room = MAXI(cp(48), k[K_SERVICE].left - cp(8) - pad - swap_w - 2 * gap);
+    int src_want = text_width(C.strong, tr_code_name(code_index(C.source))) + cp(28);
+    int dst_want = text_width(C.strong, tr_code_name(code_index(C.target))) + cp(28);
+    int src_w = src_want, dst_w = dst_want;
+    if (src_w + dst_w > lang_room) {
+        int half = lang_room / 2;
+        if (src_w <= half)
+            dst_w = lang_room - src_w;
+        else if (dst_w <= half)
+            src_w = lang_room - dst_w;
+        else
+            src_w = half, dst_w = lang_room - half;
+    }
+    k[K_SOURCE] = (RECT){pad, mid - chip / 2, pad + src_w, mid + chip / 2};
+    k[K_SWAP] = (RECT){k[K_SOURCE].right + gap, mid - chip / 2, k[K_SOURCE].right + gap + swap_w, mid + chip / 2};
+    k[K_TARGET] = (RECT){k[K_SWAP].right + gap, mid - chip / 2, k[K_SWAP].right + gap + dst_w, mid + chip / 2};
+
+    /* Segmented mode row below header */
+    int seg_mid = cp(HEAD_H) + cp(SEG_H) / 2, sh = cp(30), tp = cp(3);
+    int seg = MAXI(text_width(C.label, T(TR_PIC_ORIGINAL)), text_width(C.label, T(TR_PIC_RESULT))) + cp(24);
+    int max_seg = MAXI(cp(44), (w - 2 * pad - text_width(C.label, T(TR_RESULT)) - cp(12) - 2 * tp) / 2);
+    seg = MINI(seg, max_seg);
+    int track_w = 2 * seg + 2 * tp;
+    C.seg_track = (RECT){w - pad - track_w, seg_mid - sh / 2, w - pad, seg_mid + sh / 2};
+    k[K_ORIGINAL] = (RECT){C.seg_track.left + tp, C.seg_track.top + tp, C.seg_track.left + tp + seg, C.seg_track.bottom - tp};
+    k[K_RESULT] = (RECT){k[K_ORIGINAL].right, C.seg_track.top + tp, C.seg_track.right - tp, C.seg_track.bottom - tp};
+
+    /* Body well & status row */
+    C.well_rc = (RECT){pad, cp(HEAD_H) + cp(SEG_H) + cp(2), w - pad, h - cp(FOOT_H) - cp(STATUS_H)};
+    C.status_rc = (RECT){pad, h - cp(FOOT_H) - cp(STATUS_H), w - pad, h - cp(FOOT_H)};
+
+    /* Footer row: primary Copy Image pill on left (flex), secondary Pin / Save / Copy Text pills on right */
+    int fy = h - cp(FOOT_H) / 2, bh = cp(32), fg = cp(8);
+    int w_copy_txt = text_width(C.label, T(TR_COPY_RESULT)) + cp(22);
+    int w_save = text_width(C.label, T(SC_SAVE)) + cp(22);
+    int w_pin = text_width(C.label, T(M_PIN)) + cp(22);
+    int sec_total = w_copy_txt + w_save + w_pin + 3 * fg;
+    int max_sec = (w - 2 * pad) * 66 / 100;
+    if (sec_total > max_sec && sec_total > 0) {
+        w_copy_txt = MAXI(cp(54), w_copy_txt * max_sec / sec_total);
+        w_save = MAXI(cp(44), w_save * max_sec / sec_total);
+        w_pin = MAXI(cp(44), w_pin * max_sec / sec_total);
+    }
+    int x = w - pad;
+    k[K_COPY_TEXT] = (RECT){x - w_copy_txt, fy - bh / 2, x, fy + bh / 2};
+    x = k[K_COPY_TEXT].left - fg;
+    k[K_SAVE] = (RECT){x - w_save, fy - bh / 2, x, fy + bh / 2};
+    x = k[K_SAVE].left - fg;
+    k[K_PIN] = (RECT){x - w_pin, fy - bh / 2, x, fy + bh / 2};
+    x = k[K_PIN].left - fg;
+    k[K_COPY_IMAGE] = (RECT){pad, fy - bh / 2, MAXI(pad + cp(64), x), fy + bh / 2};
     k[K_SCROLL] = (RECT){0};
 }
 
-/* As wide as the footer needs; as high as the text, between a few lines and BODY_MAX. beside:
+/* As wide as the footer and header need; as high as the text, between a few lines and BODY_MAX. beside:
  * placed by the selection again, else kept where it is (it may have been moved). */
 static void card_fit(bool beside)
 {
     if (!C.card)
         return;
     int pad = cp(PAD);
-    int seg = 2 * (MAXI(text_width(C.label, T(TR_ORIGINAL)), text_width(C.label, T(TR_RESULT))) + cp(24));
-    int need = 2 * pad + seg + cp(12) + 3 * cp(34) + cp(8) + text_width(C.strong, T(TR_COPY_RESULT)) + cp(28);
+    int seg = 2 * (MAXI(text_width(C.label, T(TR_PIC_ORIGINAL)), text_width(C.label, T(TR_PIC_RESULT))) + cp(24)) + cp(6);
+    int need_seg = 2 * pad + text_width(C.label, T(TR_RESULT)) + cp(16) + seg;
+    int need_foot = 2 * pad + (text_width(C.strong, T(SH_COPY)) + cp(26)) + cp(8)
+                  + (text_width(C.label, T(M_PIN)) + cp(22)) + cp(8)
+                  + (text_width(C.label, T(SC_SAVE)) + cp(22)) + cp(8)
+                  + (text_width(C.label, T(TR_COPY_RESULT)) + cp(22));
+    int need = MAXI(need_seg, need_foot);
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(MonitorFromRect(&C.at, MONITOR_DEFAULTTONEAREST), &mi);
     const RECT *mon = &mi.rcWork;
@@ -291,13 +400,13 @@ static void card_fit(bool beside)
     if (C.text.n) {
         HDC dc = GetDC(C.card);
         HGDIOBJ old = SelectObject(dc, C.body);
-        RECT r = {0, 0, w - 2 * pad, 0};
+        RECT r = {0, 0, MAXI(1, w - 2 * pad - cp(24)), 0};
         DrawTextW(dc, C.text.p, C.text.n, &r, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
         SelectObject(dc, old);
         ReleaseDC(C.card, dc);
-        body = CLAMPI(r.bottom + cp(20), cp(BODY_MIN), cp(BODY_MAX));
+        body = CLAMPI(r.bottom + cp(22), cp(BODY_MIN), cp(BODY_MAX));
     }
-    int h = MINI(cp(HEAD_H) + body + cp(STATUS_H) + cp(FOOT_H), mon->bottom - mon->top - 2 * gap);
+    int h = MINI(cp(HEAD_H) + cp(SEG_H) + body + cp(STATUS_H) + cp(FOOT_H), mon->bottom - mon->top - 2 * gap);
     RECT now;
     GetWindowRect(C.card, &now);
     int x = now.left, y = now.top;
@@ -319,15 +428,17 @@ static void card_fit(bool beside)
     C.w = w;
     card_layout(w, h);
     SetWindowPos(C.card, HWND_TOP, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    int avail = MAXI(1, h - cp(HEAD_H) - cp(STATUS_H) - cp(FOOT_H) - cp(12));
+    int ex = C.well_rc.left + cp(12), er = C.well_rc.right - cp(12);
+    int ey0 = C.well_rc.top + cp(10), eb0 = C.well_rc.bottom - cp(10);
+    int avail = MAXI(1, eb0 - ey0);
     int lh = MAXI(1, C.line_h);
     int edit_h = avail >= lh ? (avail / lh) * lh : avail;
-    int edit_y = cp(HEAD_H) + cp(10) + (avail - edit_h) / 2;
-    int full_w = MAXI(1, w - 2 * pad);
-    SetWindowPos(C.edit, NULL, pad, edit_y, full_w, edit_h, SWP_NOZORDER | SWP_NOACTIVATE);
+    int edit_y = ey0 + (avail - edit_h) / 2;
+    int full_w = MAXI(1, er - ex);
+    SetWindowPos(C.edit, NULL, ex, edit_y, full_w, edit_h, SWP_NOZORDER | SWP_NOACTIVATE);
     scroll_sync();
     if (C.sb_on) {
-        SetWindowPos(C.edit, NULL, pad, edit_y, MAXI(1, full_w - cp(12)), edit_h, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(C.edit, NULL, ex, edit_y, MAXI(1, full_w - cp(12)), edit_h, SWP_NOZORDER | SWP_NOACTIVATE);
         scroll_sync();
     }
     InvalidateRect(C.card, NULL, FALSE);
@@ -403,7 +514,7 @@ static void card_translate(void)
     if (!tr_load(C.service_id, &j->service)) {
         mem_free(j);
         spin(false);
-        status_set(T(TR_CONFIG_ERROR), true);
+        status_set(T(TR_CONFIG_ERROR), false, true);
         return;
     }
     lstrcpynW(j->source, C.source, COUNTOF(j->source));
@@ -415,14 +526,14 @@ static void card_translate(void)
     if (!th) {
         job_free(j);
         spin(false);
-        status_set(tr_error(TR_NETWORK), true);
+        status_set(tr_error(TR_NETWORK), false, true);
         return;
     }
     CloseHandle(th);
     C.job = j;
     C.jobs++;
     spin(true);
-    status_set(T(TR_WORKING), false);
+    status_set(T(TR_WORKING), false, false);
     card_fit(false);
 }
 
@@ -446,11 +557,13 @@ static void card_done(CardJob *j)
         if (code == TR_LAYOUT) {
             str_add(&line, T(TR_PIC_LAYOUT));
         } else {
+            str_add(&line, T(TR_SUCCESS));
+            str_add(&line, L" · ");
             str_add_ms(&line, j->result.ms);
             str_add(&line, L" ms");
         }
         C.original = false;
-        status_set(line.p, false);
+        status_set(line.p, code == TR_OK && C.image.px != NULL, false);
         layer_show();
     } else {
         str_add(&line, tr_error(code));
@@ -458,7 +571,7 @@ static void card_done(CardJob *j)
             str_addf(&line, L" (HTTP %u)", j->result.status);
         else if (j->result.error)
             str_addf(&line, L" (%u)", j->result.error);
-        status_set(line.p, code != TR_CANCEL);
+        status_set(line.p, false, code != TR_CANCEL);
     }
     str_free(&line);
     job_free(j);
@@ -476,39 +589,56 @@ static LRESULT CALLBACK card_hub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 /* ---- painting ---- */
 
-static void paint_press(const Surf *s, int k, float radius)
-{
-    if (C.hover == k && key_enabled(k))
-        round_fill(s, C.hit[k], radius, C.down == k ? C.c->hover : C.c->fill);
-}
-
-static void paint_chip(const Surf *s, int k, const WCHAR *text, HFONT font, uint32_t fg)
+static void paint_lang_pill(const Surf *s, int k, const WCHAR *text)
 {
     RECT r = C.hit[k];
-    paint_press(s, k, (float)cp(7));
-    text_at(font, fg, text, (RECT){r.left + cp(8), r.top, r.right - cp(22), r.bottom}, DT_LEFT | DT_END_ELLIPSIS);
-    chevron(s, (float)r.right - cp(13), (r.top + r.bottom) / 2.f, (float)cp(8), C.c->muted);
+    bool en = key_enabled(k);
+    uint32_t bg = (C.hover == k && en) ? (C.down == k ? C.c->down : C.c->hover) : C.c->fill;
+    if (C.c == &kDark || C.high_contrast)
+        round_box(s, r, (float)cp(8), 1.f, bg, C.c->hair);
+    else
+        round_fill(s, r, (float)cp(8), bg);
+    text_at(C.strong, en ? C.c->ink : C.c->muted, text,
+            (RECT){r.left + cp(10), r.top, r.right - cp(20), r.bottom}, DT_LEFT | DT_END_ELLIPSIS);
+    chevron(s, (float)r.right - cp(11), (r.top + r.bottom) / 2.f, (float)cp(7), C.c->muted);
 }
 
-static void paint_icon_button(const Surf *s, int k, int icon)
+static void paint_service_pill(const Surf *s)
 {
-    RECT r = C.hit[k];
-    paint_press(s, k, (float)cp(7));
-    float size = (float)cp(16);
-    d_icon(s, icon, (r.left + r.right - size) / 2.f, (r.top + r.bottom - size) / 2.f, size,
-           key_enabled(k) ? C.c->ink : C.c->hair);
+    RECT r = C.hit[K_SERVICE];
+    bool hot = C.hover == K_SERVICE;
+    uint32_t bg = hot ? (C.down == K_SERVICE ? C.c->hover : mix_rgb(C.c->badge_bg, C.c->badge_fg, 0.12f)) : C.c->badge_bg;
+    round_box(s, r, (float)cp(6), C.c == &kDark || C.high_contrast ? 1.f : 0.f, bg, C.c->badge_border);
+    text_at(C.small, C.c->badge_fg, C.service, (RECT){r.left + cp(8), r.top, r.right - cp(16), r.bottom},
+            DT_LEFT | DT_END_ELLIPSIS);
+    chevron(s, (float)r.right - cp(9), (r.top + r.bottom) / 2.f, (float)cp(6), C.c->badge_fg);
 }
 
 static void paint_swap(const Surf *s)
 {
     RECT r = C.hit[K_SWAP];
-    paint_press(s, K_SWAP, (float)cp(7));
-    float mx = (r.left + r.right) / 2.f, my = (r.top + r.bottom) / 2.f, a = (float)cp(6), w = fmaxf(1.2f, C.s * 1.4f);
-    uint32_t c = key_enabled(K_SWAP) ? C.c->ink : C.c->hair;
+    bool en = key_enabled(K_SWAP);
+    if (C.hover == K_SWAP && en)
+        round_fill(s, r, (float)cp(8), C.down == K_SWAP ? C.c->hover : C.c->fill);
+    float mx = (r.left + r.right) / 2.f, my = (r.top + r.bottom) / 2.f, a = (float)cp(5.5f), w = fmaxf(1.2f, C.s * 1.4f);
+    uint32_t c = en ? C.c->ink : C.c->muted;
     d_line(s, mx - a, my - a * .45f, mx + a, my - a * .45f, w, c, 255);
     d_line(s, mx + a, my - a * .45f, mx + a * .4f, my - a, w, c, 255);
     d_line(s, mx + a, my + a * .45f, mx - a, my + a * .45f, w, c, 255);
     d_line(s, mx - a, my + a * .45f, mx - a * .4f, my + a, w, c, 255);
+}
+
+static void paint_sec_button(const Surf *s, int k, const WCHAR *text)
+{
+    RECT r = C.hit[k];
+    bool en = key_enabled(k);
+    uint32_t bg = !en ? C.c->fill : C.hover == k ? (C.down == k ? C.c->down : C.c->hover) : C.c->fill;
+    if (C.c == &kDark || C.high_contrast)
+        round_box(s, r, (float)cp(8), 1.f, bg, C.c->hair);
+    else
+        round_fill(s, r, (float)cp(8), bg);
+    text_at(C.label, en ? C.c->ink : C.c->muted, text, (RECT){r.left + cp(6), r.top, r.right - cp(6), r.bottom},
+            DT_CENTER | DT_END_ELLIPSIS);
 }
 
 /* The activity indicator: eight spokes, the brightest going round. */
@@ -538,64 +668,75 @@ static void card_paint(HWND h)
         Surf s = surf_img(&C.canvas, 0, 0);
         int pad = cp(PAD), w = rc.right, h = rc.bottom;
         d_fill(&s, rc, c->bg);
-        /* the languages, and close */
-        paint_chip(&s, K_SOURCE, tr_code_name(code_index(C.source)), C.strong, c->ink);
+
+        /* Header: language pills, service badge pill, close button */
+        paint_lang_pill(&s, K_SOURCE, tr_code_name(code_index(C.source)));
         paint_swap(&s);
-        paint_chip(&s, K_TARGET, tr_code_name(code_index(C.target)), C.strong, c->ink);
+        paint_lang_pill(&s, K_TARGET, tr_code_name(code_index(C.target)));
+        paint_service_pill(&s);
         RECT cl = C.hit[K_CLOSE];
         if (C.hover == K_CLOSE)
-            d_disc(&s, (cl.left + cl.right) / 2.f, (cl.top + cl.bottom) / 2.f, (cl.right - cl.left) / 2.f,
-                   C.down == K_CLOSE ? c->hover : c->fill, 255);
+            round_fill(&s, cl, (float)(cl.right - cl.left) * 0.5f, C.down == K_CLOSE ? c->down : c->fill);
         float cs = (float)cp(11);
         d_icon(&s, IC_CLOSE, (cl.left + cl.right - cs) / 2.f, (cl.top + cl.bottom - cs) / 2.f, cs, c->muted);
         d_fill(&s, (RECT){0, cp(HEAD_H) - 1, w, cp(HEAD_H)}, c->hair);
-        /* the service, and how it went; over a button for the picture, what it does */
-        paint_chip(&s, K_SERVICE, C.service, C.small, c->muted);
-        RECT st = {C.hit[K_SERVICE].right + cp(6), C.hit[K_SERVICE].top, w - pad, C.hit[K_SERVICE].bottom};
-        if (C.busy) {
-            paint_spinner(&s, st.left + cp(7), (st.top + st.bottom) / 2.f, (float)cp(6));
-            st.left += cp(19);
-        }
-        const WCHAR *hint = !key_enabled(C.hover) ? NULL : C.hover == K_COPY_IMAGE ? T(TR_PIC_COPY)
-                          : C.hover == K_PIN ? T(TR_PIC_PIN) : C.hover == K_SAVE ? T(TR_PIC_SAVE) : NULL;
-        if (hint)
-            text_at(C.small, c->muted, hint, st, DT_RIGHT | DT_END_ELLIPSIS);
-        else
-            text_at(C.small, C.error ? c->error : c->muted, C.status, st, DT_LEFT | DT_END_ELLIPSIS);
-        d_fill(&s, (RECT){0, h - cp(FOOT_H), w, h - cp(FOOT_H) + 1}, c->hair);
-        /* original or translated, and what can be taken */
+
+        /* Mode row: Translation label + Original | Translated segmented control */
+        text_at(C.label, c->muted, T(TR_RESULT),
+                (RECT){pad, C.seg_track.top, C.seg_track.left - cp(8), C.seg_track.bottom}, DT_LEFT | DT_END_ELLIPSIS);
         RECT so = C.hit[K_ORIGINAL], sr = C.hit[K_RESULT];
         bool images = image_ready();
-        round_fill(&s, (RECT){so.left, so.top, sr.right, sr.bottom}, (float)cp(8), c->fill);
+        round_fill(&s, C.seg_track, (float)cp(9), c->fill);
         if (images) {
             RECT pick = C.original ? so : sr;
-            InflateRect(&pick, -cp(2), -cp(2));
-            round_fill(&s, pick, (float)cp(6), c->pill);
+            round_box(&s, pick, (float)cp(7), C.high_contrast ? 1.f : 0.f, c->pill, c->hair);
         }
-        text_at(C.label, images ? c->ink : c->muted, T(TR_PIC_ORIGINAL), so, DT_CENTER);
-        text_at(C.label, images ? c->ink : c->muted, T(TR_PIC_RESULT), sr, DT_CENTER);
-        paint_icon_button(&s, K_COPY_IMAGE, IC_COPY);
-        paint_icon_button(&s, K_PIN, IC_PIN);
-        paint_icon_button(&s, K_SAVE, IC_SAVE);
-        bool text = key_enabled(K_COPY_TEXT);
-        uint32_t fill = !text ? c->fill : C.hover != K_COPY_TEXT ? c->accent : C.down == K_COPY_TEXT ? c->accent_down
-                                                                                                     : c->accent_hover;
-        round_fill(&s, C.hit[K_COPY_TEXT], (float)cp(8), fill);
-        text_at(C.strong, text ? 0xFFFFFF : c->muted, T(TR_COPY_RESULT), C.hit[K_COPY_TEXT], DT_CENTER | DT_END_ELLIPSIS);
+        text_at(C.strong, images && C.original ? c->ink : c->muted, T(TR_PIC_ORIGINAL), so, DT_CENTER);
+        text_at(C.strong, images && !C.original ? c->ink : c->muted, T(TR_PIC_RESULT), sr, DT_CENTER);
+
+        /* Rounded body well */
+        round_box(&s, C.well_rc, (float)cp(10), 1.f, c->well, c->well_border);
+
+        /* Status row: spinner, green verified status, error, or button hover hint */
+        RECT st = C.status_rc;
+        const WCHAR *hint = !key_enabled(C.hover) ? NULL : C.hover == K_COPY_IMAGE ? T(TR_PIC_COPY)
+                          : C.hover == K_PIN ? T(TR_PIC_PIN) : C.hover == K_SAVE ? T(TR_PIC_SAVE)
+                          : C.hover == K_COPY_TEXT ? T(TR_COPY_RESULT) : NULL;
+        if (hint) {
+            text_at(C.small, c->muted, hint, st, DT_LEFT | DT_END_ELLIPSIS);
+        } else if (C.busy) {
+            paint_spinner(&s, st.left + cp(7), (st.top + st.bottom) / 2.f, (float)cp(6));
+            st.left += cp(19);
+            text_at(C.small, c->muted, C.status, st, DT_LEFT | DT_END_ELLIPSIS);
+        } else if (C.ok && !C.error) {
+            float isz = (float)cp(13);
+            d_icon(&s, IC_OK, (float)st.left, (st.top + st.bottom - isz) * 0.5f, isz, c->ok);
+            st.left += cp(18);
+            text_at(C.small, c->ok, C.status, st, DT_LEFT | DT_END_ELLIPSIS);
+        } else {
+            text_at(C.small, C.error ? c->error : c->muted, C.status, st, DT_LEFT | DT_END_ELLIPSIS);
+        }
+
+        /* Footer: primary Copy Image pill + secondary Pin / Save / Copy Text pills */
+        d_fill(&s, (RECT){0, h - cp(FOOT_H), w, h - cp(FOOT_H) + 1}, c->hair);
+        bool img_ok = key_enabled(K_COPY_IMAGE);
+        uint32_t pfill = !img_ok ? c->fill : C.hover != K_COPY_IMAGE ? c->accent
+                       : C.down == K_COPY_IMAGE ? c->accent_down : c->accent_hover;
+        round_fill(&s, C.hit[K_COPY_IMAGE], (float)cp(8), pfill);
+        text_at(C.strong, img_ok ? c->on_accent : c->muted, T(SH_COPY),
+                (RECT){C.hit[K_COPY_IMAGE].left + cp(8), C.hit[K_COPY_IMAGE].top,
+                       C.hit[K_COPY_IMAGE].right - cp(8), C.hit[K_COPY_IMAGE].bottom},
+                DT_CENTER | DT_END_ELLIPSIS);
+        paint_sec_button(&s, K_PIN, T(M_PIN));
+        paint_sec_button(&s, K_SAVE, T(SC_SAVE));
+        paint_sec_button(&s, K_COPY_TEXT, T(TR_COPY_RESULT));
+
         if (C.sb_on && !IsRectEmpty(&C.sb_thumb)) {
             bool hot = C.hover == K_SCROLL || C.sb_drag;
             int tw = MAXI(2, hot ? cp(6) : cp(4));
             int cx = (C.sb_track.left + C.sb_track.right) / 2;
             RECT pill = {cx - tw / 2, C.sb_thumb.top, cx + (tw + 1) / 2, C.sb_thumb.bottom};
-            uint32_t col;
-            if (C.high_contrast) {
-                COLORREF sc = GetSysColor(hot ? COLOR_HIGHLIGHT : COLOR_BTNTEXT);
-                col = ((uint32_t)GetRValue(sc) << 16) | ((uint32_t)GetGValue(sc) << 8) | GetBValue(sc);
-            } else if (c == &kDark) {
-                col = hot ? c->muted : 0x545458;
-            } else {
-                col = hot ? c->muted : 0xC7C7CC;
-            }
+            uint32_t col = C.high_contrast ? sys_rgb(hot ? COLOR_HIGHLIGHT : COLOR_BTNTEXT) : (hot ? c->muted : c->sb);
             round_fill(&s, pill, tw * 0.5f, col);
         }
         BitBlt(win, 0, 0, w, h, C.canvas.dc, 0, 0, SRCCOPY);
@@ -644,7 +785,7 @@ static void retranslate(void)
 {
     int id = C.service_id;
     if (!tr_preferences(&id, C.source, C.target, true))
-        status_set(T(SETTINGS_SAVE_FAILED), true);
+        status_set(T(SETTINGS_SAVE_FAILED), false, true);
     prefs_load();
     if (C.picture)
         card_translate();
@@ -724,14 +865,14 @@ static void card_click(int k)
         if (clip_put_text(C.card, C.text.p))
             card_finish(T(PIN_COPIED), C.text.p);
         else
-            status_set(T(COPY_FAILED), true);
+            status_set(T(COPY_FAILED), false, true);
         break;
     case K_COPY_IMAGE: {
         const Img *im = shown_image();
         if (clip_put_image(C.card, im->px, im->w, im->w, im->h))
             card_finish(T(PIN_COPIED), NULL);
         else
-            status_set(T(COPY_FAILED), true);
+            status_set(T(COPY_FAILED), false, true);
         break;
     }
     case K_PIN: {
@@ -739,14 +880,14 @@ static void card_click(int k)
         if (pin_send(shown_image(), &at))
             card_finish(NULL, NULL);
         else
-            status_set(T(PIN_FAILED), true);
+            status_set(T(PIN_FAILED), false, true);
         break;
     }
     case K_SAVE: {
         const Img *im = shown_image();
         Img copy = {0};
         if (!img_create(&copy, im->w, im->h)) {
-            status_set(T(TR_PIC_SAVE_ERROR), true);
+            status_set(T(TR_PIC_SAVE_ERROR), false, true);
             break;
         }
         memcpy(copy.px, im->px, (size_t)im->w * im->h * 4);
@@ -800,8 +941,8 @@ static LRESULT CALLBACK card_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC:
         SetTextColor((HDC)wp, cref(C.c->ink));
-        SetBkColor((HDC)wp, cref(C.c->bg));
-        return (LRESULT)C.bg;
+        SetBkColor((HDC)wp, cref(C.c->well));
+        return (LRESULT)C.well_brush;
     case WM_MOUSEACTIVATE: { /* the keyboard stays with the capture, unless the text is to be selected */
         DWORD pos = GetMessagePos();
         POINT p = {GET_X_LPARAM(pos), GET_Y_LPARAM(pos)};
@@ -909,8 +1050,7 @@ static LRESULT CALLBACK card_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_SPIN) {
             C.spin = (C.spin + 1) % 8;
-            RECT r = {0, C.hit[K_SERVICE].top, C.w, C.hit[K_SERVICE].bottom};
-            InvalidateRect(h, &r, FALSE);
+            InvalidateRect(h, &C.status_rc, FALSE);
         }
         return 0;
     case WM_DESTROY: /* the capture window took it along */
@@ -968,13 +1108,27 @@ static bool card_make(HWND owner, float s)
     }
     Config cfg;
     config_load(&cfg);
-    bool dark = theme_is_dark(cfg.theme);
-    C.c = dark ? &kDark : &kLight;
     HIGHCONTRASTW hc = {sizeof hc};
     C.high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
-    if (C.bg)
-        DeleteObject(C.bg);
-    C.bg = CreateSolidBrush(cref(C.c->bg));
+    bool dark = !C.high_contrast && theme_is_dark(cfg.theme);
+    if (C.high_contrast) {
+        kHigh = (Tone){
+            .bg = sys_rgb(COLOR_WINDOW), .well = sys_rgb(COLOR_WINDOW), .well_border = sys_rgb(COLOR_WINDOWTEXT),
+            .ink = sys_rgb(COLOR_WINDOWTEXT), .muted = sys_rgb(COLOR_GRAYTEXT), .hair = sys_rgb(COLOR_WINDOWTEXT),
+            .fill = sys_rgb(COLOR_BTNFACE), .hover = sys_rgb(COLOR_HIGHLIGHT), .down = sys_rgb(COLOR_HIGHLIGHT),
+            .accent = sys_rgb(COLOR_HIGHLIGHT), .accent_hover = sys_rgb(COLOR_HIGHLIGHT),
+            .accent_down = sys_rgb(COLOR_HIGHLIGHT), .on_accent = sys_rgb(COLOR_HIGHLIGHTTEXT),
+            .pill = sys_rgb(COLOR_WINDOW), .error = sys_rgb(COLOR_HIGHLIGHT), .ok = sys_rgb(COLOR_HIGHLIGHT),
+            .badge_bg = sys_rgb(COLOR_BTNFACE), .badge_fg = sys_rgb(COLOR_HIGHLIGHT),
+            .badge_border = sys_rgb(COLOR_HIGHLIGHT), .sb = sys_rgb(COLOR_BTNTEXT),
+        };
+        C.c = &kHigh;
+    } else {
+        C.c = dark ? &kDark : &kLight;
+    }
+    if (C.well_brush)
+        DeleteObject(C.well_brush);
+    C.well_brush = CreateSolidBrush(cref(C.c->well));
     C.s = s;
     fonts_make();
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
@@ -996,6 +1150,8 @@ static bool card_make(HWND owner, float s)
     DwmSetWindowAttribute(C.card, 33, &round, sizeof round);
     BOOL use_dark = dark;
     DwmSetWindowAttribute(C.card, 20, &use_dark, sizeof use_dark);
+    COLORREF bcol = C.high_contrast ? 0xFFFFFFFF : cref(C.c->hair);
+    DwmSetWindowAttribute(C.card, 34, &bcol, sizeof bcol);
     C.edit = CreateWindowExW(0, L"EDIT", NULL, WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL |
                              ES_NOHIDESEL, 0, 0, 0, 0, C.card, NULL, inst, NULL);
     C.edit_proc = C.edit ? (WNDPROC)SetWindowLongPtrW(C.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc) : NULL;
@@ -1030,7 +1186,7 @@ void tr_card_place(HWND owner, RECT at)
     set_edit_text(L"");
     layer_show();
     spin(true);
-    status_set(T(OCR_WORKING), false);
+    status_set(T(OCR_WORKING), false, false);
     card_fit(true);
 }
 
@@ -1039,7 +1195,7 @@ void tr_card_status(const WCHAR *line, const WCHAR *more)
     if (!card_shown())
         return;
     spin(false);
-    status_set(line, more != NULL);
+    status_set(line, false, more != NULL);
     set_edit_text(more ? more : L""); /* a reason, not a translation to copy */
     card_fit(false);
 }
