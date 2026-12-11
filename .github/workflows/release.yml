@@ -140,12 +140,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($changelogBody)) {
             throw "CHANGELOG.md must contain non-empty release notes under ## $($env:RELEASE_VERSION)."
           }
-          $hashLines = foreach ($asset in $assets) {
-            $h = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$h  $(Split-Path -Leaf $asset)"
-          }
           $ver = $env:RELEASE_VERSION
-          $fence = '```'
           $releaseNotes = @(
             '## 更新内容',
             '',
@@ -158,12 +153,6 @@ jobs:
             '| `CapGo_win_setup_amd64.exe` | 安装包（推荐大多数用户，支持应用内自动更新） |',
             "| ``CapGo_${ver}_portable_x64.exe`` | 便携单文件版（按需下载本地 OCR 模块） |",
             "| ``CapGo_${ver}_portable_with_OCR_x64.exe`` | 便携完整版（内置 PP-OCRv6 Tiny 本地识字模块，开箱即用） |",
-            '',
-            '## SHA-256 校验',
-            '',
-            "${fence}text",
-            ($hashLines -join "`n"),
-            $fence,
             '',
             "完整历史变更见 [CHANGELOG.md](https://github.com/$repo/blob/$tag/CHANGELOG.md)。"
           ) -join "`n"
