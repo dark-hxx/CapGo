@@ -916,17 +916,17 @@ static LRESULT CALLBACK edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         scroll_by_wheel(wp);
         return 0;
     }
-    int prev = C.sb_on ? (int)SendMessageW(h, EM_GETFIRSTVISIBLELINE, 0, 0) : 0;
     WNDPROC base = C.edit_proc;
+    bool track = base && C.sb_on &&
+        (m == WM_VSCROLL || m == WM_KEYDOWN || m == WM_KEYUP || m == WM_LBUTTONUP ||
+         (m == WM_MOUSEMOVE && (wp & MK_LBUTTON)) || m == EM_LINESCROLL || m == EM_SCROLL || m == EM_SETSEL ||
+         m == EM_SCROLLCARET);
+    int prev = track ? (int)CallWindowProcW(base, h, EM_GETFIRSTVISIBLELINE, 0, 0) : 0;
     LRESULT res = base ? CallWindowProcW(base, h, m, wp, lp) : DefWindowProcW(h, m, wp, lp);
-    if (m == WM_VSCROLL || m == WM_KEYDOWN || m == WM_KEYUP || m == WM_LBUTTONUP ||
-        (m == WM_MOUSEMOVE && (wp & MK_LBUTTON)) || m == EM_LINESCROLL || m == EM_SCROLL || m == EM_SETSEL ||
-        m == EM_SCROLLCARET) {
-        if (C.sb_on && (int)SendMessageW(h, EM_GETFIRSTVISIBLELINE, 0, 0) != prev) {
-            scroll_sync();
-            if (C.card)
-                InvalidateRect(C.card, &C.sb_track, FALSE);
-        }
+    if (track && C.sb_on && C.edit_proc && (int)CallWindowProcW(base, h, EM_GETFIRSTVISIBLELINE, 0, 0) != prev) {
+        scroll_sync();
+        if (C.card)
+            InvalidateRect(C.card, &C.sb_track, FALSE);
     } else if (m == WM_NCDESTROY) {
         C.edit_proc = NULL;
     }
@@ -1156,6 +1156,7 @@ static bool card_make(HWND owner, float s)
                              ES_NOHIDESEL, 0, 0, 0, 0, C.card, NULL, inst, NULL);
     C.edit_proc = C.edit ? (WNDPROC)SetWindowLongPtrW(C.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc) : NULL;
     SendMessageW(C.edit, WM_SETFONT, (WPARAM)C.body, 0);
+    SendMessageW(C.edit, EM_SETLIMITTEXT, 0, 0);
     SendMessageW(C.edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     return true;
 }
